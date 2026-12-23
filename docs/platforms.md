@@ -18,6 +18,7 @@ code has not been executed anywhere.
 | raylib backend: window, drawing | Verified on Xvfb + llvmpipe: `test_gpu` (GPU frame equals the software reference within 2 levels), examples, `bench_window` | Built | Not tried |
 | Event-driven idle | Verified: 0 CPU ticks in 10 s idle | Built; pending measurement (use cycle-accurate counters, see the cursor switcher's method) | — |
 | Window lifecycle (hidden create, place, prewarm, show; close frees GL) | Verified: 50 open/close cycles in-process | Built; pending | — |
+| Minimize and restore | Pending: Xvfb has no window manager to iconify with; the loop avoids raylib's minimized wait by design (`FLAG_WINDOW_ALWAYS_RUN`) | Pending | — |
 | Tray | Verified against a mock StatusNotifierWatcher/host on a private session bus (`tray_sni`, 20 checks including host restart) | Built (`Shell_NotifyIconW`, `TaskbarCreated` recovery); pending: real tray click, Explorer restart, DPI change, balloon | Stub (`rui_tray_create` returns NULL) |
 | Real tray host (KDE Plasma, GNOME + AppIndicator) | Pending: only the mock host was used | — | — |
 | Notifications | Built; sent over org.freedesktop.Notifications, but no notification daemon was running to show it | Built (`NIF_INFO`); pending | — |

@@ -239,10 +239,18 @@ static void item_props(DBusMessageIter *it, const item *m) {
     dbus_message_iter_close_container(it, &dict);
 }
 
+/* dbusmenu ids must be unique and 0 is the root: separators and items without a positive id get ids above any user id.
+ * They are never reported back (separators cannot be clicked). */
+#define SYNTH_BASE 0x40000000
+static int32_t wire_id(const item *items, const item *m) {
+    if (m->id > 0 && m->id < SYNTH_BASE && !(m->flags & RUI_TRAY_ITEM_SEPARATOR)) return m->id;
+    return SYNTH_BASE + (int32_t)(m - items);
+}
+
 /* (ia{sv}av) for one item with no children */
-static void layout_leaf(DBusMessageIter *it, const item *m) {
+static void layout_leaf(DBusMessageIter *it, const item *items, const item *m) {
     DBusMessageIter st, kids;
-    int32_t id = m->id;
+    int32_t id = wire_id(items, m);
     dbus_message_iter_open_container(it, DBUS_TYPE_STRUCT, NULL, &st);
     dbus_message_iter_append_basic(&st, DBUS_TYPE_INT32, &id);
     item_props(&st, m);
@@ -353,7 +361,7 @@ static DBusHandlerResult sni_handler(DBusConnection *c, DBusMessage *m, void *da
 }
 
 static void menu_event(rui_tray *t, int32_t id, const char *event) {
-    if (strcmp(event, "clicked") != 0 || id <= 0) return;
+    if (strcmp(event, "clicked") != 0 || id <= 0 || id >= SYNTH_BASE) return;
     bool known = false;
     pthread_mutex_lock(&t->mu);
     for (int i = 0; i < t->item_count; i++)
@@ -390,14 +398,14 @@ static DBusHandlerResult menu_handler(DBusConnection *c, DBusMessage *m, void *d
         dbus_message_iter_open_container(&it, DBUS_TYPE_STRUCT, NULL, &st);
         dbus_message_iter_append_basic(&st, DBUS_TYPE_INT32, &root);
         const item *self = NULL;
-        for (int i = 0; i < t->item_count; i++) if (parent && t->items[i].id == parent) self = &t->items[i];
+        for (int i = 0; i < t->item_count; i++) if (parent && wire_id(t->items, &t->items[i]) == parent) self = &t->items[i];
         item_props(&st, self);
         dbus_message_iter_open_container(&st, DBUS_TYPE_ARRAY, "v", &kids);
         if (parent == 0)
             for (int i = 0; i < t->item_count; i++) {
                 DBusMessageIter v;
                 dbus_message_iter_open_container(&kids, DBUS_TYPE_VARIANT, "(ia{sv}av)", &v);
-                layout_leaf(&v, &t->items[i]);
+                layout_leaf(&v, t->items, &t->items[i]);
                 dbus_message_iter_close_container(&kids, &v);
             }
         dbus_message_iter_close_container(&st, &kids);
@@ -417,11 +425,11 @@ static DBusHandlerResult menu_handler(DBusConnection *c, DBusMessage *m, void *d
         dbus_message_iter_open_container(&out, DBUS_TYPE_ARRAY, "(ia{sv})", &arr);
         pthread_mutex_lock(&t->mu);
         for (int i = 0; i < t->item_count; i++) {
+            int32_t id = wire_id(t->items, &t->items[i]);
             bool want = nids == 0;
-            for (int k = 0; k < nids; k++) if (ids[k] == t->items[i].id) want = true;
+            for (int k = 0; k < nids; k++) if (ids[k] == id) want = true;
             if (!want) continue;
             DBusMessageIter e;
-            int32_t id = t->items[i].id;
             dbus_message_iter_open_container(&arr, DBUS_TYPE_STRUCT, NULL, &e);
             dbus_message_iter_append_basic(&e, DBUS_TYPE_INT32, &id);
             item_props(&e, &t->items[i]);
@@ -554,12 +562,24 @@ static void *tray_main(void *arg) {
     for (;;) {
         while (dbus_connection_dispatch(t->conn) == DBUS_DISPATCH_DATA_REMAINS) {}
         dbus_connection_flush(t->conn);
+        /* flushing can read incoming messages into libdbus's queue; never block while some are waiting there */
+        int timeout = dbus_connection_get_dispatch_status(t->conn) == DBUS_DISPATCH_DATA_REMAINS ? 0 : -1;
         struct pollfd p[2] = { { fd, POLLIN, 0 }, { t->pipe_fd[0], POLLIN, 0 } };
-        int n = poll(p, 2, -1);
+        int n = poll(p, 2, timeout);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0) break;
         if (p[0].revents & (POLLIN | POLLHUP | POLLERR)) {
-            if (!dbus_connection_read_write(t->conn, 0) || !dbus_connection_get_is_connected(t->conn)) break;
+            if (!dbus_connection_read_write(t->conn, 0) || !dbus_connection_get_is_connected(t->conn)) {
+                /* the session bus went away: say so, so a caller blocked in rui_tray_wait(-1) wakes up */
+                pthread_mutex_lock(&t->mu);
+                t->host_present = false;
+                pthread_mutex_unlock(&t->mu);
+                rui_tray_event ev;
+                memset(&ev, 0, sizeof ev);
+                ev.type = RUI_TRAY_HOST_LOST;
+                push_event(t, ev);
+                break;
+            }
         }
         if (p[1].revents & POLLIN) {
             char buf[64];

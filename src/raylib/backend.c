@@ -51,7 +51,7 @@ static const void *expand_rows(const uint8_t *src, uint32_t width, uint32_t rows
 }
 
 static void upload(const rui_draw_list *dl, rui_window_stats *st) {
-    g_swizzle = rlGetVersion() >= RL_OPENGL_33 && rlGetVersion() != RL_OPENGL_ES_20;
+    g_swizzle = rlGetVersion() == RL_OPENGL_33 || rlGetVersion() == RL_OPENGL_43; /* desktop GL: swizzle is core */
     if (!g_have || g_gen != dl->atlas_generation || g_size != dl->atlas_size) {
         if (g_have) UnloadTexture(g_tex);
         const void *px = g_swizzle ? (const void *)dl->atlas_pixels : expand_rows(dl->atlas_pixels, dl->atlas_size, dl->atlas_size);
@@ -105,9 +105,14 @@ void rui__rl_draw(const rui_draw_list *dl, rui_window_stats *st) {
     rlSetTexture(0);
 }
 
-void rui__rl_screenshot(const char *path) {
+bool rui__rl_screenshot(const char *path) {
     rlDrawRenderBatchActive();
-    Image img = LoadImageFromScreen();
-    ExportImage(img, path);
-    UnloadImage(img);
+    /* not LoadImageFromScreen: it multiplies by the DPI scale, which is wrong without FLAG_WINDOW_HIGHDPI */
+    int w = GetRenderWidth(), h = GetRenderHeight();
+    unsigned char *px = rlReadScreenPixels(w, h);
+    if (!px) return false;
+    Image img = { px, w, h, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+    bool ok = ExportImage(img, path);
+    UnloadImage(img); /* frees px (allocated with RL_MALLOC by rlReadScreenPixels) */
+    return ok;
 }

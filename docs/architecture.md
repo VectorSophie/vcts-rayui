@@ -137,6 +137,11 @@ then shows it. Escape no longer closes the window: raylib's default exit key is 
 wrong at 125 % on Windows, a limbus-cursors-switcher finding). When a content-scale change arrives, the window resizes
 to keep its logical size, and glyphs re-rasterize at the new pixel size.
 
+**raylib settings:** the window is created with `FLAG_WINDOW_ALWAYS_RUN`, so raylib never blocks inside `EndDrawing`
+while minimized; this loop does its own waiting. raylib's F12 screenshot, Ctrl+F12 GIF recording and
+automation-event recording are compiled out. Window options raylib keeps from an earlier window (it ORs config flags
+into global state) are cleared again after `InitWindow`.
+
 **Close:** destroys the window and GL context and frees the texture. On glibc it also calls `malloc_trim`, because the
 GL driver frees tens of megabytes that glibc would otherwise keep.
 

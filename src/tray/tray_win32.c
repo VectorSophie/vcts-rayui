@@ -37,6 +37,7 @@ struct rui_tray {
     int              qhead, qcount;
     wchar_t         *tooltip;
     HICON            icon;
+    HICON            retired_icon;   /* replaced icon, destroyed by the tray thread once the shell has the new one */
     item            *items; int item_count;
     unsigned         pending;
     struct { wchar_t *title, *body; } notes[NOTE_CAP];
@@ -84,7 +85,8 @@ static HICON icon_from_rgba(const uint8_t *rgba, int w, int h) {
         d[i * 4 + 0] = rgba[i * 4 + 2]; d[i * 4 + 1] = rgba[i * 4 + 1];
         d[i * 4 + 2] = rgba[i * 4 + 0]; d[i * 4 + 3] = rgba[i * 4 + 3];
     }
-    HBITMAP mask = CreateBitmap(w, h, 1, 1, NULL);
+    static const uint8_t zeros[256 * 256 / 8];
+    HBITMAP mask = CreateBitmap(w, h, 1, 1, zeros); /* defined contents; the alpha channel decides visibility */
     ICONINFO ii = { TRUE, 0, 0, mask, color };
     HICON icon = CreateIconIndirect(&ii);
     DeleteObject(color);
@@ -172,6 +174,11 @@ static void apply_pending(rui_tray *t) {
     fill_nid(t, &nid);
     LeaveCriticalSection(&t->cs);
     if ((pend & (P_TOOLTIP | P_ICON)) && t->added) Shell_NotifyIconW(NIM_MODIFY, &nid);
+    EnterCriticalSection(&t->cs);
+    HICON retired = t->retired_icon;
+    t->retired_icon = NULL;
+    LeaveCriticalSection(&t->cs);
+    if (retired) DestroyIcon(retired);
     for (int i = 0; i < nn; i++) {
         NOTIFYICONDATAW b = nid;
         b.uFlags = NIF_INFO;
@@ -215,12 +222,14 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         rui_tray_event ev;
         memset(&ev, 0, sizeof ev);
         ev.x = x; ev.y = y;
-        if (ev_code == NIN_SELECT || ev_code == NIN_KEYSELECT || ev_code == WM_LBUTTONUP) {
+        /* version 4 also delivers WM_LBUTTONUP/WM_RBUTTONUP before NIN_SELECT/WM_CONTEXTMENU: handling both would
+         * activate twice and open the menu twice */
+        if (ev_code == NIN_SELECT || ev_code == NIN_KEYSELECT) {
             ev.type = RUI_TRAY_ACTIVATE;
             icon_rect(t, &ev);
             AllowSetForegroundWindow(ASFW_ANY); /* the UI may be another process (limbus-cursors-switcher model) */
             push_event(t, ev);
-        } else if (ev_code == WM_CONTEXTMENU || ev_code == WM_RBUTTONUP) {
+        } else if (ev_code == WM_CONTEXTMENU) {
             show_menu(t, x, y);
         } else if (ev_code == WM_MBUTTONUP) {
             ev.type = RUI_TRAY_SECONDARY;
@@ -260,7 +269,7 @@ static DWORD WINAPI tray_main(LPVOID arg) {
         t->create_ok = true;
     }
     SetEvent(t->ready);
-    if (!t->hwnd) return 1;
+    if (!t->hwnd) { UnregisterClassW(t->cls, inst); return 1; }
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     UnregisterClassW(t->cls, inst);
@@ -310,6 +319,7 @@ void rui_tray_destroy(rui_tray *t) {
     if (t->ready) CloseHandle(t->ready);
     if (t->have_event) CloseHandle(t->have_event);
     if (t->icon) DestroyIcon(t->icon);
+    if (t->retired_icon) DestroyIcon(t->retired_icon);
     for (int i = 0; i < t->note_count; i++) { free(t->notes[i].title); free(t->notes[i].body); }
     free(t->tooltip);
     free_items(t->items, t->item_count);
@@ -321,15 +331,21 @@ bool rui_tray_poll(rui_tray *t, rui_tray_event *out) { return rui_tray_wait(t, o
 
 bool rui_tray_wait(rui_tray *t, rui_tray_event *out, double timeout_s) {
     if (!t || !out) return false;
+    ULONGLONG deadline = timeout_s > 0 ? GetTickCount64() + (ULONGLONG)(timeout_s * 1000.0) : 0;
     for (;;) {
         EnterCriticalSection(&t->cs);
         bool got = t->qcount > 0;
         if (got) { *out = t->queue[t->qhead]; t->qhead = (t->qhead + 1) % QUEUE_CAP; t->qcount--; }
         LeaveCriticalSection(&t->cs);
         if (got || timeout_s == 0) return got;
-        DWORD ms = timeout_s < 0 ? INFINITE : (DWORD)(timeout_s * 1000.0);
-        if (WaitForSingleObject(t->have_event, ms) != WAIT_OBJECT_0) return false;
-        timeout_s = 0; /* one more look, then give up */
+        /* the event is auto-reset and may be left signalled by pushes already drained: loop until the deadline */
+        DWORD ms = INFINITE;
+        if (timeout_s > 0) {
+            ULONGLONG now = GetTickCount64();
+            if (now >= deadline) return false;
+            ms = (DWORD)(deadline - now);
+        }
+        WaitForSingleObject(t->have_event, ms);
     }
 }
 
@@ -350,12 +366,12 @@ bool rui_tray_set_icon(rui_tray *t, const uint8_t *rgba, int w, int h) {
     HICON icon = icon_from_rgba(rgba, w, h);
     if (!icon) return false;
     EnterCriticalSection(&t->cs);
-    HICON old = t->icon;
+    HICON stale = t->retired_icon;   /* an earlier replacement the thread has not retired yet */
+    t->retired_icon = t->icon;       /* the thread may hold this handle in a copied NOTIFYICONDATA right now */
     t->icon = icon; t->pending |= P_ICON;
     LeaveCriticalSection(&t->cs);
-    bool ok = post_update(t);
-    if (old) DestroyIcon(old); /* the shell copies the icon on NIM_MODIFY */
-    return ok;
+    if (stale) DestroyIcon(stale);
+    return post_update(t);
 }
 
 bool rui_tray_set_menu(rui_tray *t, const rui_tray_item *items, int count) {

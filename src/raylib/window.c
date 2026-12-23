@@ -26,13 +26,22 @@ typedef volatile long rui_atomic;
 #define ATOMIC_SET(p, v) ((void)_InterlockedExchange((p), (v)))
 #define ATOMIC_GET(p) _InterlockedCompareExchange((p), 0, 0)
 #define ATOMIC_XCHG(p, v) _InterlockedExchange((p), (v))
+#define ATOMIC_CAS(p, expect, v) (_InterlockedCompareExchange((p), (v), (expect)) == (expect))
 #else
 #include <stdatomic.h>
 typedef atomic_long rui_atomic;
 #define ATOMIC_SET(p, v) atomic_store((p), (v))
 #define ATOMIC_GET(p) atomic_load(p)
 #define ATOMIC_XCHG(p, v) atomic_exchange((p), (v))
+static inline bool atomic_cas_long(rui_atomic *p, long expect, long v) { return atomic_compare_exchange_strong(p, &expect, v); }
+#define ATOMIC_CAS(p, expect, v) atomic_cas_long((p), (expect), (v))
 #endif
+
+/* Spin lock held across "is GLFW up?" + glfwPostEmptyEvent in rui_window_wake, and while close takes GLFW down: a wake
+ * that passed the check must not post into a terminated GLFW. Both critical sections are a few instructions. */
+static rui_atomic g_wake_lock;
+static void wake_lock(void) { while (!ATOMIC_CAS(&g_wake_lock, 0, 1)) {} }
+static void wake_unlock(void) { ATOMIC_SET(&g_wake_lock, 0); }
 
 static struct {
     rui_ctx     *ctx;
@@ -50,7 +59,9 @@ static struct {
     rui_atomic   woken;
     rui_window_stats stats;
     char         shot_path[512];
+    bool         shot_ok;
     int          cursor;
+    GLFWcursor  *cursors[2];        /* arrow, I-beam: created once per window (raylib creates one per call) */
     /* chained raylib callbacks */
     GLFWkeyfun          prev_key;
     GLFWcharfun         prev_char;
@@ -146,6 +157,8 @@ static void on_content_scale(GLFWwindow *w, float sx, float sy) {
     if (sx > 0 && fabsf(sx - W.scale) > 0.01f && !getenv("RAYUI_SCALE")) {
         /* moved to a monitor with another scale: keep the logical size; glyphs re-rasterize at the new pixel size */
         W.scale = sx;
+        if (W.min_w > 0 && W.min_h > 0)
+            glfwSetWindowSizeLimits(w, (int)((float)W.min_w * sx), (int)((float)W.min_h * sx), GLFW_DONT_CARE, GLFW_DONT_CARE);
         glfwSetWindowSize(w, (int)lroundf((float)W.lw * sx), (int)lroundf((float)W.lh * sx));
         if (W.ctx) rui_invalidate(W.ctx);
     }
@@ -227,7 +240,9 @@ bool rui_window_open(rui_ctx *ctx, const rui_window_desc *d) {
     W.min_w = d->min_width; W.min_h = d->min_height;
     W.scale = 1;
 
-    unsigned flags = FLAG_WINDOW_HIDDEN;
+    /* ALWAYS_RUN: otherwise raylib's PollInputEvents (inside EndDrawing) blocks in glfwWaitEvents while minimized,
+     * where neither wakes, timers nor close requests reach this loop. We do our own waiting. */
+    unsigned flags = FLAG_WINDOW_HIDDEN | FLAG_WINDOW_ALWAYS_RUN;
     if (!(d->flags & RUI_WIN_NO_VSYNC)) flags |= FLAG_VSYNC_HINT;
     if (d->flags & RUI_WIN_RESIZABLE) flags |= FLAG_WINDOW_RESIZABLE;
     if (d->flags & RUI_WIN_UNDECORATED) flags |= FLAG_WINDOW_UNDECORATED;
@@ -237,6 +252,11 @@ bool rui_window_open(rui_ctx *ctx, const rui_window_desc *d) {
     InitWindow(W.lw, W.lh, d->title ? d->title : "");
     if (!IsWindowReady()) { W.ctx = NULL; return false; }
     SetExitKey(KEY_NULL);  /* raylib closes on Escape by default; Escape belongs to the interface */
+    /* raylib ORs config flags into global state that CloseWindow keeps, so a second window inherits the first one's
+     * options; drop the ones this window did not ask for */
+    const unsigned optional = FLAG_VSYNC_HINT | FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_UNDECORATED | FLAG_WINDOW_TOPMOST;
+    for (unsigned bit = 1; bit; bit <<= 1)
+        if ((optional & bit) && !(flags & bit) && IsWindowState(bit)) ClearWindowState(bit);
     W.win = glfwGetCurrentContext();
     W.open = true;
     ATOMIC_SET(&W.open_flag, 1);
@@ -303,7 +323,9 @@ void rui_window_place_near(rui_rect anchor) {
 
 void rui_window_wake(void) {
     ATOMIC_SET(&W.woken, 1);
+    wake_lock();
     if (ATOMIC_GET(&W.open_flag)) glfwPostEmptyEvent(); /* callable from any thread, but only while GLFW is up */
+    wake_unlock();
 }
 
 bool rui_window_screenshot(rui_ctx *ctx, rui_build_fn build, void *user, const char *path) {
@@ -316,15 +338,18 @@ bool rui_window_screenshot(rui_ctx *ctx, rui_build_fn build, void *user, const c
     build_and_draw(ctx, build, user);
     W.visible = was_visible;
     W.last_frame = now();
-    FILE *f = fopen(path, "rb");
-    if (f) fclose(f);
-    return f != NULL;
+    bool ok = W.shot_ok;
+    W.shot_ok = false;
+    return ok;
 }
 
 void rui_window_close(rui_ctx *ctx) {
     (void)ctx;
     if (!W.open) return;
+    wake_lock();
     ATOMIC_SET(&W.open_flag, 0);
+    wake_unlock();
+    for (int i = 0; i < 2; i++) if (W.cursors[i]) { glfwDestroyCursor(W.cursors[i]); W.cursors[i] = NULL; }
     rui__rl_release();
     CloseWindow();
     if (W.ctx) rui_set_clipboard(W.ctx, NULL, NULL, NULL);
@@ -357,19 +382,20 @@ static void build_and_draw(rui_ctx *ctx, rui_build_fn build, void *user) {
     W.deadline = r.wake_in >= 0 ? now() + r.wake_in : -1;
     W.stats.last_build_ms = (now() - t0) * 1000.0;
 
-    int cur = rui_cursor_hint(ctx) == RUI_CURSOR_TEXT ? MOUSE_CURSOR_IBEAM : MOUSE_CURSOR_DEFAULT;
-    if (cur != W.cursor) { SetMouseCursor(cur); W.cursor = cur; }
+    int cur = rui_cursor_hint(ctx) == RUI_CURSOR_TEXT ? 1 : 0;
+    if (cur != W.cursor) {
+        if (!W.cursors[cur]) W.cursors[cur] = glfwCreateStandardCursor(cur ? GLFW_IBEAM_CURSOR : GLFW_ARROW_CURSOR);
+        glfwSetCursor(W.win, W.cursors[cur]);
+        W.cursor = cur;
+    }
     rui_rect caret;
     if (rui_text_input_caret(ctx, &caret))
         rui__native_ime_position(W.win, (int)(caret.x * W.scale), (int)(caret.y * W.scale), (int)(caret.h * W.scale));
 
-    if (!changed || !W.visible || IsWindowMinimized()) {
-        if (!W.visible && !W.shot_path[0]) return;
-        if (!changed && !W.shot_path[0]) return;
-    }
+    if (!W.shot_path[0] && (!changed || !W.visible || IsWindowMinimized())) return;
     double d0 = now();
     rui__rl_draw(rui_get_draw_list(ctx), &W.stats);
-    if (W.shot_path[0]) { rui__rl_screenshot(W.shot_path); W.shot_path[0] = 0; }
+    if (W.shot_path[0]) { W.shot_ok = rui__rl_screenshot(W.shot_path); W.shot_path[0] = 0; }
     EndDrawing(); /* swaps and polls; with vsync the swap waits for the display, without spinning */
     W.stats.frames_drawn++;
     W.stats.last_draw_ms = (now() - d0) * 1000.0;

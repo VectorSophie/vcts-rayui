@@ -77,7 +77,7 @@ measuring on real hardware.
 | Startup: process start to first visible frame | 57-67 ms over 6 runs; window and GL context creation is 45-55 ms of it, first frame 10-11 ms |
 | Open/close of the window | 60-70 ms per cycle including a few frames |
 | Soak CPU, 200 events/s + pointer input | 14.5 ticks/s (0.145 of one core, most of it llvmpipe) |
-| Tray thread at idle | blocked in `poll(2)`; no timers |
+| Tray at idle (Linux, private session bus) | 0.032 ms CPU in 10 s; +596 KB RSS for libdbus and the tray thread |
 
 ## Optimisation log
 
@@ -129,6 +129,7 @@ Each change was kept or rejected on a measurement.
 | cppcheck 2.13 (warning, performance, portability) | clean after fixes |
 | clang-tidy 18 (clang-analyzer, bugprone; see .clang-tidy) | clean after fixes; one documented false positive |
 | `-Wall -Wextra -Wshadow -Wpedantic -Wstrict-prototypes -Wmissing-prototypes -Werror` | clean on GCC 13 (Linux) and MinGW-w64 GCC (Windows cross build) |
+| Independent code review (two reviewers: core; backend and tray) | 17 confirmed defects, all fixed; the core ones are reproduced in `tests/test_regress.c` |
 
 Findings fixed along the way:
 - an aliasing read in the frame hash;
