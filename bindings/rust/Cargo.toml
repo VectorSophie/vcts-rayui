@@ -1,0 +1,3 @@
+[workspace]
+members = ["vcts-rayui-sys"]
+resolver = "2"

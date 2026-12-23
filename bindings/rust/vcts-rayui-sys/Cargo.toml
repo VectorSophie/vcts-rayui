@@ -1,0 +1,20 @@
+[package]
+name = "vcts-rayui-sys"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+license = "MIT"
+description = "Raw FFI bindings to vcts-rayui (C UI core, raylib backend, native tray)"
+publish = false
+links = "vcts_rayui"
+build = "build.rs"
+
+[features]
+default = ["window", "tray"]
+# raylib window backend (fetches raylib 5.5 at configure time); off = headless core only
+window = []
+# native tray module (Win32, or StatusNotifierItem over libdbus on Linux)
+tray = []
+
+[build-dependencies]
+cmake = "0.1"
