@@ -11,7 +11,9 @@ fn frame(ctx: *mut rui_ctx, t: &mut f64, clicked: &mut u32) -> rui_frame_result 
         b.pad_l = 10.0;
         b.pad_t = 10.0;
         rui_box_begin(ctx, 0, &b);
-        if rui_button(ctx, b"Press\0".as_ptr().cast()) { *clicked += 1; }
+        if rui_button(ctx, b"Press\0".as_ptr().cast()) {
+            *clicked += 1;
+        }
         rui_box_end(ctx);
         rui_end_frame(ctx)
     }
@@ -25,11 +27,21 @@ fn button_click_and_frame_skip() {
         let (mut t, mut clicked) = (0.0, 0u32);
         let first = frame(ctx, &mut t, &mut clicked);
         assert!(first.changed);
-        for _ in 0..4 { frame(ctx, &mut t, &mut clicked); }
+        for _ in 0..4 {
+            frame(ctx, &mut t, &mut clicked);
+        }
         let idle = frame(ctx, &mut t, &mut clicked);
-        assert!(!idle.changed, "an unchanged frame must not ask for a redraw");
+        assert!(
+            !idle.changed,
+            "an unchanged frame must not ask for a redraw"
+        );
 
-        let mut r = rui_rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+        let mut r = rui_rect {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        };
         let id = rui_id_str(ctx, b"Press\0".as_ptr().cast());
         assert!(rui_get_rect(ctx, id, &mut r));
         rui_input_mouse_move(ctx, r.x + 2.0, r.y + 2.0);

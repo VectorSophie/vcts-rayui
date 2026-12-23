@@ -30,7 +30,8 @@ struct rui_tray {
     CRITICAL_SECTION cs;
     UINT             taskbar_created;
     int              retries;
-    bool             added, host_present;
+    bool             added;          /* tray thread only */
+    volatile LONG    host_present;   /* read from any thread */
     /* shared, under cs */
     rui_tray_event   queue[QUEUE_CAP];
     int              qhead, qcount;
@@ -189,7 +190,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         rui_tray_event ev;
         memset(&ev, 0, sizeof ev);
         if (!add_icon(t)) { t->retries = 0; SetTimer(hwnd, TIMER_RETRY, 2000, NULL); }
-        else { t->host_present = true; ev.type = RUI_TRAY_HOST_BACK; push_event(t, ev); }
+        else { InterlockedExchange(&t->host_present, 1); ev.type = RUI_TRAY_HOST_BACK; push_event(t, ev); }
         return 0;
     }
     switch (msg) {
@@ -198,7 +199,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (add_icon(t) || ++t->retries >= 30) {
                 KillTimer(hwnd, TIMER_RETRY);
                 if (t->added) {
-                    t->host_present = true;
+                    InterlockedExchange(&t->host_present, 1);
                     rui_tray_event ev;
                     memset(&ev, 0, sizeof ev);
                     ev.type = RUI_TRAY_HOST_BACK;
@@ -255,7 +256,7 @@ static DWORD WINAPI tray_main(LPVOID arg) {
         ChangeWindowMessageFilterEx(t->hwnd, t->taskbar_created, MSGFLT_ALLOW, NULL);
         ChangeWindowMessageFilterEx(t->hwnd, WM_TRAY, MSGFLT_ALLOW, NULL);
         if (!add_icon(t)) SetTimer(t->hwnd, TIMER_RETRY, 2000, NULL);
-        t->host_present = t->added;
+        InterlockedExchange(&t->host_present, t->added ? 1 : 0);
         t->create_ok = true;
     }
     SetEvent(t->ready);
@@ -378,4 +379,4 @@ bool rui_tray_notify(rui_tray *t, const char *title, const char *body) {
     return post_update(t) && ok;
 }
 
-bool rui_tray_host_present(rui_tray *t) { return t && t->host_present; }
+bool rui_tray_host_present(rui_tray *t) { return t && InterlockedCompareExchange(&t->host_present, 0, 0) != 0; }

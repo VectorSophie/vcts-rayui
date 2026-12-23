@@ -13,7 +13,6 @@
 #include "rayui_tray.h"
 
 #include <math.h>
-#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,7 +39,7 @@ static struct {
     int     head, count;      /* newest at (head + count - 1) */
     uint64_t total;
     int     crit, warn, info;
-    atomic_int stop;
+    int     stop;          /* under mu */
     double  rate;
     rui_tray *tray;
 } S;
@@ -72,7 +71,11 @@ static void add_event(time_t when) {
 
 static int generator(void *arg) {
     (void)arg;
-    while (!atomic_load(&S.stop)) {
+    for (;;) {
+        shim_lock(&S.mu);
+        int stop = S.stop;
+        shim_unlock(&S.mu);
+        if (stop) break;
         shim_sleep_s(1.0 / S.rate);
         add_event(time(NULL));
         rui_window_wake(); /* no-op cost when no window is open */
@@ -360,7 +363,9 @@ int main(int argc, char **argv) {
         }
         if (!S.tray && !rui_window_is_open()) break;
     }
-    atomic_store(&S.stop, 1);
+    shim_lock(&S.mu);
+    S.stop = 1;
+    shim_unlock(&S.mu);
     if (have_gen) shim_thread_join(gen);
     rui_window_close(ctx);
     rui_tray_destroy(S.tray);

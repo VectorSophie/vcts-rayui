@@ -1,5 +1,6 @@
 add_library(rayui_testsupport STATIC swr.c sample_ui.c)
-target_include_directories(rayui_testsupport PUBLIC . PRIVATE ${RAYUI_STB_DIR})
+target_include_directories(rayui_testsupport PUBLIC .)
+target_include_directories(rayui_testsupport SYSTEM PRIVATE ${RAYUI_STB_DIR})
 target_link_libraries(rayui_testsupport PUBLIC vcts_rayui_core)
 target_compile_definitions(rayui_testsupport PUBLIC RAYUI_FONT_DIR="${RAYUI_FONT_DIR}"
                            RAYUI_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")

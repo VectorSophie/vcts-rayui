@@ -39,6 +39,7 @@ set(RAYUI_STB_DIR ${raylib_SOURCE_DIR}/src/external)
 function(rayui_warnings target)
   if(MSVC)
     target_compile_options(${target} PRIVATE /W4 /utf-8 /wd4244 /wd4305 /wd4267)
+    target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
     if(RAYUI_WERROR)
       target_compile_options(${target} PRIVATE /WX)
     endif()
@@ -59,7 +60,8 @@ endfunction()
 add_library(vcts_rayui_core STATIC
   src/core/core.c src/core/text.c src/core/atlas.c src/core/raster.c src/core/icons.c src/core/layout.c
   src/core/emit.c src/core/theme.c src/core/widgets.c src/core/input_widget.c)
-target_include_directories(vcts_rayui_core PUBLIC include PRIVATE src/core ${RAYUI_STB_DIR})
+target_include_directories(vcts_rayui_core PUBLIC include PRIVATE src/core)
+target_include_directories(vcts_rayui_core SYSTEM PRIVATE ${RAYUI_STB_DIR}) # fetched code: no diagnostics
 if(NOT MSVC)
   target_link_libraries(vcts_rayui_core PUBLIC m)
 endif()
@@ -69,8 +71,8 @@ add_library(vcts::rayui_core ALIAS vcts_rayui_core)
 # ---- raylib backend: window lifecycle, event-driven loop, input, drawing ------------------------------------------
 if(RAYUI_BACKEND_RAYLIB)
   add_library(vcts_rayui_raylib STATIC src/raylib/backend.c src/raylib/window.c src/raylib/native.c)
-  target_include_directories(vcts_rayui_raylib PUBLIC include
-    PRIVATE ${raylib_SOURCE_DIR}/src ${raylib_SOURCE_DIR}/src/external/glfw/include)
+  target_include_directories(vcts_rayui_raylib PUBLIC include)
+  target_include_directories(vcts_rayui_raylib SYSTEM PRIVATE ${raylib_SOURCE_DIR}/src ${raylib_SOURCE_DIR}/src/external/glfw/include)
   target_link_libraries(vcts_rayui_raylib PUBLIC vcts_rayui_core raylib)
   if(WIN32)
     target_link_libraries(vcts_rayui_raylib PUBLIC imm32)

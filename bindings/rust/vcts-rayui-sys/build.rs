@@ -17,7 +17,11 @@ fn main() {
         .define("RAYUI_FETCH_FONTS", "OFF")
         .profile("Release");
     // build the libraries without an install step (the C project has no install rules)
-    cfg.build_target(if window { "vcts_rayui_raylib" } else { "vcts_rayui_core" });
+    cfg.build_target(if window {
+        "vcts_rayui_raylib"
+    } else {
+        "vcts_rayui_core"
+    });
     let out = cfg.build();
     if tray {
         cmake::Config::new(&root)
@@ -31,29 +35,52 @@ fn main() {
             .build();
     }
     let build = out.join("build");
-    for dir in [build.clone(), build.join("Release"), build.join("_deps/raylib-build/raylib"),
-                build.join("_deps/raylib-build/raylib/Release")] {
+    for dir in [
+        build.clone(),
+        build.join("Release"),
+        build.join("_deps/raylib-build/raylib"),
+        build.join("_deps/raylib-build/raylib/Release"),
+    ] {
         println!("cargo:rustc-link-search=native={}", dir.display());
     }
-    if window { println!("cargo:rustc-link-lib=static=vcts_rayui_raylib"); }
-    if tray { println!("cargo:rustc-link-lib=static=vcts_rayui_tray"); }
+    if window {
+        println!("cargo:rustc-link-lib=static=vcts_rayui_raylib");
+    }
+    if tray {
+        println!("cargo:rustc-link-lib=static=vcts_rayui_tray");
+    }
     println!("cargo:rustc-link-lib=static=vcts_rayui_core");
-    if window { println!("cargo:rustc-link-lib=static=raylib"); }
+    if window {
+        println!("cargo:rustc-link-lib=static=raylib");
+    }
     match target.as_str() {
         "windows" => {
-            for l in ["opengl32", "gdi32", "winmm", "user32", "shell32", "imm32"] { println!("cargo:rustc-link-lib={l}"); }
+            for l in ["opengl32", "gdi32", "winmm", "user32", "shell32", "imm32"] {
+                println!("cargo:rustc-link-lib={l}");
+            }
         }
         "linux" => {
-            if window { for l in ["GL", "X11", "dl", "pthread", "rt"] { println!("cargo:rustc-link-lib={l}"); } }
-            if tray { println!("cargo:rustc-link-lib=dbus-1"); }
+            if window {
+                for l in ["GL", "X11", "dl", "pthread", "rt"] {
+                    println!("cargo:rustc-link-lib={l}");
+                }
+            }
+            if tray {
+                println!("cargo:rustc-link-lib=dbus-1");
+            }
             println!("cargo:rustc-link-lib=m");
         }
         "macos" if window => {
-            for f in ["OpenGL", "Cocoa", "IOKit", "CoreVideo", "CoreFoundation"] { println!("cargo:rustc-link-lib=framework={f}"); }
+            for f in ["OpenGL", "Cocoa", "IOKit", "CoreVideo", "CoreFoundation"] {
+                println!("cargo:rustc-link-lib=framework={f}");
+            }
         }
         _ => {}
     }
     println!("cargo:rerun-if-changed={}", root.join("src").display());
     println!("cargo:rerun-if-changed={}", root.join("include").display());
-    println!("cargo:rerun-if-changed={}", root.join("CMakeLists.txt").display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        root.join("CMakeLists.txt").display()
+    );
 }
