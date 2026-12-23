@@ -1,0 +1,292 @@
+/* Internal structures shared by the core modules. Not part of the public API. */
+#ifndef RAYUI_INTERNAL_H
+#define RAYUI_INTERNAL_H
+
+#include "rayui.h"
+
+#include <math.h>
+#include <string.h>
+
+#define RUI_MAX_FONTS      16
+#define RUI_ID_STACK       32
+#define RUI_PARENT_STACK   64
+#define RUI_EVENT_QUEUE    256   /* input events between frames; overflow drops mouse moves first */
+#define RUI_FRAME_CHARS    128   /* committed codepoints per frame (raylib keeps 16) */
+#define RUI_FRAME_KEYS     32
+#define RUI_FRAME_CLICKS   8
+#define RUI_POPUP_STACK    8
+#define RUI_GLYPH_LOOKUP   4096  /* codepoint -> (font, glyph) cache entries, power of two */
+
+#define RUI_MIN(a, b) ((a) < (b) ? (a) : (b))
+#define RUI_MAX(a, b) ((a) > (b) ? (a) : (b))
+#define RUI_CLAMP(v, lo, hi) ((v) < (lo) ? (lo) : (v) > (hi) ? (hi) : (v))
+
+/* ---- arena ---------------------------------------------------------------------------------------------------- */
+typedef struct {
+    uint8_t *base;
+    size_t   cap, used, high;
+    uint32_t overflows;
+} rui_arena;
+
+void *rui__arena_alloc(rui_arena *a, size_t size); /* NULL on overflow (counted) */
+char *rui__arena_strdup(rui_arena *a, const char *s, size_t len);
+
+/* ---- fonts ---------------------------------------------------------------------------------------------------- */
+typedef struct rui_font_slot rui_font_slot; /* defined in text.c (wraps stbtt_fontinfo) */
+
+/* ---- nodes ---------------------------------------------------------------------------------------------------- */
+enum { RUI_NODE_BOX, RUI_NODE_TEXT, RUI_NODE_SPRITE, RUI_NODE_SPACER };
+
+/* Sprite keys: what the atlas holds. */
+enum { RUI_SPR_GLYPH = 1, RUI_SPR_FILL, RUI_SPR_RING, RUI_SPR_SHADOW, RUI_SPR_ICON, RUI_SPR_SHAPE };
+
+typedef struct {
+    int32_t   parent, first, last, next;
+    rui_id    id;
+    uint8_t   kind, dir, align_main, align_cross;
+    uint8_t   role, overflow, text_align, font_role;
+    uint32_t  flags;
+    rui_size  sw, sh;
+    float     gap, pad[4];        /* t r b l */
+    rui_color bg, border, color;
+    float     border_w, radius;
+    /* text */
+    const char *text;
+    uint32_t  text_len;
+    float     font_size;
+    /* sprite */
+    uint16_t  sprite_kind, sprite_param;
+    /* text input decorations (RUI_NODE_TEXT inside a text field) */
+    float     scroll_x;
+    int32_t   caret, sel_a, sel_b; /* byte offsets; caret < 0 hides the caret */
+    /* floating */
+    rui_rect  anchor;
+    uint8_t   placement;          /* 0 point, 1 below/above anchor rect */
+    uint8_t   float_layer;        /* popups: explicit overlay depth (0: parent + 1) */
+    /* layout results, logical units */
+    float     fit_w, fit_h;
+    float     acc_main, acc_cross; int32_t acc_n;
+    float     x, y, w, h;
+    float     content_h;          /* scroll boxes */
+    float     scroll;             /* scroll applied to children */
+    bool      focus_ring;
+    uint8_t   layer, hidden;      /* emit: overlay depth; culled with its clipping ancestor */
+    int32_t   clip[4];            /* emit: clip for children, physical pixels x0 y0 x1 y1 */
+    const char *label;            /* semantics */
+    uint8_t   checked, disabled;
+} rui_node;
+
+/* ---- retained state ------------------------------------------------------------------------------------------- */
+typedef struct {
+    rui_id   id;
+    uint32_t last_frame;
+    rui_rect rect;               /* logical, last laid-out frame */
+    float    hot, act, t;        /* animation values in [0,1] */
+    float    scroll, scroll_target, content_h, view_h;
+    int32_t  caret, sel_anchor;  /* text input */
+    float    scroll_x;
+    uint32_t flags;
+    int32_t  scroll_to;          /* list: row to reveal, -1 none */
+} rui_state;
+
+/* ---- hit list (what was on screen) ---------------------------------------------------------------------------- */
+typedef struct {
+    rui_id   id;
+    rui_rect rect;               /* logical, clipped to visible area */
+    uint32_t flags;              /* RUI_BOX_HIT / SCROLL / FOCUSABLE */
+    uint16_t layer;              /* 0 main, n = n-th popup */
+} rui_hit;
+
+typedef struct { rui_id id; uint8_t role; uint8_t checked, focused, disabled; rui_rect rect; const char *label; } rui_sem;
+
+/* ---- events --------------------------------------------------------------------------------------------------- */
+enum { RUI_EV_MOVE, RUI_EV_BUTTON, RUI_EV_SCROLL, RUI_EV_KEY, RUI_EV_CHAR, RUI_EV_LEAVE, RUI_EV_FOCUS };
+typedef struct {
+    uint8_t type, button, down, repeat;
+    int32_t mods;
+    float   x, y;
+    uint32_t key_or_cp;
+} rui_event;
+
+/* ---- glyph / sprite cache ------------------------------------------------------------------------------------- */
+typedef struct {
+    uint64_t key;                 /* 0 = empty */
+    uint16_t x, y, w, h;          /* atlas rectangle */
+    int16_t  ox, oy;              /* offset of the bitmap from the pen / origin, pixels */
+    uint32_t used_frame;
+} rui_sprite;
+
+typedef struct { uint16_t y, h, x; } rui_shelf;
+
+typedef struct {
+    uint32_t codepoint;           /* 0xFFFFFFFF = empty */
+    int16_t  font;                /* font that has the glyph (or the primary when none has it) */
+    int32_t  glyph;
+    float    advance;             /* font units */
+    int16_t  primary;
+} rui_glyph_lookup;
+
+typedef struct { rui_id id; float row_h; int *selected; int count, first, last; } rui_list_frame;
+
+/* ---- context -------------------------------------------------------------------------------------------------- */
+struct rui_ctx {
+    rui_config cfg;
+    size_t     reserved;
+
+    /* frame data, double-buffered so the previous frame's strings stay valid */
+    rui_arena  arena[2];
+    int        cur;
+    rui_node  *nodes;
+    uint32_t   node_count, nodes_dropped;
+    int32_t    parent_stack[RUI_PARENT_STACK];
+    int        parent_depth;
+    rui_id     id_stack[RUI_ID_STACK];
+    int        id_depth;
+
+    /* output */
+    rui_quad  *quads;
+    uint32_t   quad_count, quads_dropped;
+    uint64_t   presented_hash;
+    bool       invalidated;
+    rui_draw_list dl;
+
+    /* hit lists: [cur] being built, [!cur] from the frame on screen */
+    rui_hit   *hits[2];
+    uint32_t   hit_count[2];
+    uint32_t   hit_cap;
+    rui_sem   *sems[2];
+    uint32_t   sem_count[2];
+
+    /* retained state */
+    rui_state *states, *states_scratch;
+    uint32_t   state_mask, state_used;
+
+    /* fonts and atlas */
+    rui_font_slot   *fonts[RUI_MAX_FONTS];
+    int              font_count;
+    rui_glyph_lookup glyph_lookup[RUI_GLYPH_LOOKUP];
+    uint32_t         glyph_lookup_used;
+    rui_sprite *sprites;
+    uint32_t    sprite_mask, sprite_used;
+    uint8_t    *atlas;            /* GA8 */
+    uint32_t    atlas_size, atlas_gen;
+    rui_shelf   shelves[256];
+    int         shelf_count;
+    uint16_t    shelf_bottom;
+    uint32_t    dirty_y0, dirty_y1;
+    bool        atlas_full_this_emit;
+    uint32_t    atlas_resets;
+    uint32_t    rasterized;
+    uint8_t    *raster_scratch;   /* single-channel scratch for rasterization */
+    size_t      raster_scratch_cap;
+    float      *raster_acc;       /* coverage accumulation, (RUI_SPRITE_MAX^2 + pad) floats */
+
+    rui_theme  theme;
+
+    /* frame inputs */
+    float      width, height, scale;
+    double     time, dt;
+    uint32_t   frame;
+    double     wake_in;
+    bool       animating;
+    bool       again;
+    int        again_streak;
+
+    /* input */
+    rui_event  events[RUI_EVENT_QUEUE];
+    uint32_t   event_count;
+    float      mouse_x, mouse_y;
+    bool       mouse_in;
+    bool       mouse_down[3];
+    bool       window_focused;
+    rui_id     hovered, active, focused, pressed_frame, right_frame;
+    rui_id     clicked[RUI_FRAME_CLICKS]; int clicked_n;
+    rui_id     rclicked[RUI_FRAME_CLICKS]; int rclicked_n;
+    rui_id     dclicked;
+    rui_id     activated;
+    rui_id     last_click_id; double last_click_time;
+    bool       focus_visible;     /* focus came from the keyboard: draw the ring */
+    rui_id     focus_request;
+    struct { rui_key key; int mods; } keys[RUI_FRAME_KEYS];
+    int        key_n;
+    uint32_t   chars[RUI_FRAME_CHARS];
+    int        char_n;
+    rui_id     scroll_drag;       /* scrollbar being dragged */
+    float      scroll_drag_off;
+
+    /* popups */
+    struct { rui_id id; rui_rect anchor; uint32_t opened_frame; } popups[RUI_POPUP_STACK];
+    int        popup_n;
+    int        popup_layer;       /* during build: depth of popup being built */
+    rui_list_frame lists[4];
+    int        list_depth;
+    bool       popup_close_request;
+
+    /* text input */
+    rui_id     caret_owner;
+    uint8_t    cursor;
+    rui_rect   caret_rect;
+    bool       caret_valid;
+
+    const char *(*clip_get)(void *);
+    void        (*clip_set)(void *, const char *);
+    void        *clip_user;
+
+    rui_stats  stats;
+};
+
+/* core.c */
+void      *rui__alloc(rui_ctx *ctx, size_t size);
+void       rui__free(rui_ctx *ctx, void *p);
+rui_state *rui__state(rui_ctx *ctx, rui_id id);          /* get or create; NULL only when the table is exhausted */
+rui_state *rui__state_peek(const rui_ctx *ctx, rui_id id); /* existing only */
+float      rui__anim(rui_ctx *ctx, float cur, float target);
+rui_node  *rui__node_push(rui_ctx *ctx, int kind, rui_id id); /* appended to the current parent; NULL when dropped */
+rui_node  *rui__current_parent(rui_ctx *ctx);
+bool       rui__key_pressed(rui_ctx *ctx, rui_key key, int *mods);
+uint32_t   rui__hash(const void *data, size_t len, uint32_t seed);
+rui_id     rui__label_id(rui_ctx *ctx, const char *label, const char **display, size_t *display_len);
+
+/* text.c */
+uint32_t rui__utf8_decode(const char *s, size_t len, size_t *i);
+size_t   rui__utf8_encode(uint32_t cp, char out[4]);
+rui_font rui__role_font(const rui_ctx *ctx, int role);
+float    rui__measure(rui_ctx *ctx, rui_font font, float size, const char *s, size_t len);
+void     rui__font_vmetrics(rui_ctx *ctx, rui_font font, float size, float *ascent, float *descent);
+const rui_glyph_lookup *rui__lookup_glyph(rui_ctx *ctx, rui_font font, uint32_t cp);
+float    rui__font_scale(rui_ctx *ctx, int font, float size_px);
+void     rui__fonts_free(rui_ctx *ctx);
+/* Byte offset where text of `max_w` ends (whole codepoints). */
+size_t   rui__fit_bytes(rui_ctx *ctx, rui_font font, float size, const char *s, size_t len, float max_w);
+/* Next line of word-wrapped text starting at `start`; returns the byte end of the line and sets *next to the start of
+ * the following line (skipping the break). */
+size_t   rui__wrap_line(rui_ctx *ctx, rui_font font, float size, const char *s, size_t len, size_t start, float max_w,
+                        size_t *next);
+
+/* atlas.c */
+bool              rui__atlas_init(rui_ctx *ctx);
+void              rui__atlas_free(rui_ctx *ctx);
+const rui_sprite *rui__glyph_sprite(rui_ctx *ctx, int font, int glyph, float size_px);
+const rui_sprite *rui__fill_sprite(rui_ctx *ctx, int radius_px);
+const rui_sprite *rui__ring_sprite(rui_ctx *ctx, int radius_px, int width_px);
+const rui_sprite *rui__shadow_sprite(rui_ctx *ctx, int radius_px, int blur_px);
+const rui_sprite *rui__icon_sprite(rui_ctx *ctx, int icon, int size_px);
+const rui_sprite *rui__shape_sprite(rui_ctx *ctx, int shape, int size_px);
+void              rui__atlas_frame_begin(rui_ctx *ctx);
+
+/* icons.c: outline geometry for icons and shapes in a 0..16 design grid. Returns vertex count written. */
+typedef struct { float x, y; } rui_pt;
+int rui__icon_polys(int icon, rui_pt *pts, int *counts, int max_pts, int max_polys, float size_px);
+int rui__shape_polys(int shape, rui_pt *pts, int *counts, int max_pts, int max_polys, float size_px);
+
+/* raster.c: anti-aliased polygon fill (non-zero winding union) into an 8-bit coverage buffer. */
+void rui__raster_polys(float *acc, uint8_t *dst, int w, int h, const rui_pt *pts, const int *counts, int npolys);
+#define RUI_SPRITE_MAX 256 /* largest rasterized shape/icon/shadow edge in pixels */
+
+/* layout.c */
+void rui__layout(rui_ctx *ctx);
+
+/* emit.c */
+void rui__emit(rui_ctx *ctx);
+
+#endif

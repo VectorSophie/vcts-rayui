@@ -1,0 +1,393 @@
+/* vcts-rayui: a small immediate-mode UI core with retained state.
+ *
+ * The core is renderer-independent and does no I/O beyond optional font file loading. Each frame the application
+ * describes its interface between rui_begin_frame() and rui_end_frame(); the core solves layout, resolves input against
+ * what was on screen, and produces a list of textured quads that sample a single glyph/shape atlas. A backend (see
+ * rayui_raylib.h) uploads the atlas and draws the quads. When nothing visible changed, rui_end_frame() says so and the
+ * backend can skip the frame entirely.
+ *
+ * Memory: every buffer is allocated in rui_create() from the sizes in rui_config, except the glyph atlas, which grows
+ * from atlas_min to atlas_max and then evicts. After warm-up a frame performs no allocation. Capacity overflows are
+ * reported in rui_stats and degrade output (nodes or quads are dropped); they never abort.
+ *
+ * Threading: a rui_ctx belongs to one thread. Nothing here is thread-safe; see rui_window_wake() for cross-thread wakeups.
+ *
+ * Units: the API is in logical units. The core converts to physical pixels with the scale passed to rui_begin_frame()
+ * and snaps edges to whole pixels, so 1-unit hairlines stay one pixel sharp at fractional scales. */
+#ifndef RAYUI_H
+#define RAYUI_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define RUI_VERSION_MAJOR 0
+#define RUI_VERSION_MINOR 1
+#define RUI_VERSION_PATCH 0
+
+typedef struct rui_ctx rui_ctx;
+typedef uint32_t rui_id;          /* 0 is never a valid widget id */
+typedef int32_t rui_font;         /* font handle, RUI_NO_FONT if absent */
+#define RUI_NO_FONT (-1)
+
+typedef struct { float x, y, w, h; } rui_rect;
+typedef struct { uint8_t r, g, b, a; } rui_color;
+
+#define RUI_RGB(hex)       ((rui_color){ (uint8_t)((hex) >> 16), (uint8_t)((hex) >> 8), (uint8_t)(hex), 255 })
+#define RUI_RGBA(hex, a_)  ((rui_color){ (uint8_t)((hex) >> 16), (uint8_t)((hex) >> 8), (uint8_t)(hex), (uint8_t)(a_) })
+
+/* ---------------------------------------------------------------------------------------------------------------- */
+/* Lifetime                                                                                                         */
+
+typedef struct {
+    size_t   frame_arena_bytes; /* per-frame strings and scratch (default 128 KiB) */
+    uint32_t max_nodes;         /* layout nodes per frame (default 4096) */
+    uint32_t max_quads;         /* output quads per frame (default 16384) */
+    uint32_t state_slots;       /* retained per-widget state entries, rounded up to a power of two (default 2048) */
+    uint32_t glyph_slots;       /* cached glyph/sprite entries, power of two (default 4096) */
+    uint32_t atlas_min;         /* initial atlas edge in pixels (default 512) */
+    uint32_t atlas_max;         /* largest atlas edge; when full at this size the atlas is cleared (default 2048) */
+    void *(*alloc)(size_t size, void *user); /* NULL: malloc/free */
+    void  (*free)(void *ptr, void *user);
+    void   *alloc_user;
+} rui_config;
+
+rui_config rui_config_default(void);
+rui_ctx   *rui_create(const rui_config *cfg); /* NULL cfg means defaults. Returns NULL on allocation failure. */
+void       rui_destroy(rui_ctx *ctx);         /* NULL-safe; frees everything the context owns, fonts included */
+
+/* ---------------------------------------------------------------------------------------------------------------- */
+/* Fonts                                                                                                            */
+
+/* Registers a TrueType/OpenType (CFF) font. With copy=false the caller keeps the bytes alive until rui_destroy().
+ * index selects a face inside a .ttc collection (0 otherwise). Returns RUI_NO_FONT if the data is not a font. */
+rui_font rui_font_add_memory(rui_ctx *ctx, const void *data, size_t size, int index, bool copy);
+rui_font rui_font_add_file(rui_ctx *ctx, const char *path, int index); /* UTF-8 path; the file is read once */
+/* Glyphs missing from `font` are looked up in `fallback`, then in its fallback, and so on (cycles are ignored). */
+bool     rui_font_set_fallback(rui_ctx *ctx, rui_font font, rui_font fallback);
+
+/* ---------------------------------------------------------------------------------------------------------------- */
+/* Theme: typed design tokens. Widgets read only these values; change them between frames to restyle everything.   */
+
+typedef enum {
+    RUI_C_BG,            /* window background */
+    RUI_C_SURFACE,       /* panels, sidebars */
+    RUI_C_SURFACE_ALT,   /* group headers, inputs */
+    RUI_C_RAISED,        /* buttons */
+    RUI_C_HOVER,         /* row/button hover overlay */
+    RUI_C_PRESSED,
+    RUI_C_SELECTED,      /* selected row background */
+    RUI_C_BORDER,        /* hairlines */
+    RUI_C_BORDER_STRONG, /* control outlines */
+    RUI_C_TEXT,
+    RUI_C_TEXT_MUTED,    /* secondary text */
+    RUI_C_TEXT_FAINT,    /* section labels, disabled */
+    RUI_C_ACCENT,
+    RUI_C_ACCENT_TEXT,   /* text on accent */
+    RUI_C_FOCUS,         /* keyboard focus ring */
+    RUI_C_OK,
+    RUI_C_INFO,
+    RUI_C_WARN,
+    RUI_C_HIGH,
+    RUI_C_CRIT,
+    RUI_C_SHADOW,
+    RUI_C_COUNT
+} rui_color_token;
+
+typedef enum { RUI_F_BODY, RUI_F_STRONG, RUI_F_MONO, RUI_F_DISPLAY, RUI_F_COUNT } rui_font_role;
+
+typedef struct {
+    rui_color color[RUI_C_COUNT];
+    rui_font  font[RUI_F_COUNT];
+    float     text_size;      /* body text size, logical units */
+    float     small_size;     /* captions, section labels */
+    float     title_size;
+    float     line_height;    /* multiplier of the font size */
+    float     row_height;     /* list rows, menu items */
+    float     control_height; /* buttons, inputs */
+    float     pad;            /* default inner padding */
+    float     gap;            /* default spacing between siblings */
+    float     radius;         /* controls */
+    float     radius_panel;   /* popups, grouped panels */
+    float     icon_size;
+    float     motion_ms;      /* transition length; 0 disables all animation */
+} rui_theme;
+
+/* Presets are starting points. Fonts in a preset are RUI_NO_FONT; assign them after loading fonts. */
+rui_theme  rui_theme_dark(void);  /* neutral graphite, desktop-utility density */
+rui_theme  rui_theme_light(void);
+void       rui_set_theme(rui_ctx *ctx, const rui_theme *theme);
+const rui_theme *rui_get_theme(const rui_ctx *ctx);
+
+/* ---------------------------------------------------------------------------------------------------------------- */
+/* Input. Push events as they arrive (any number per frame, in order); they are consumed by the next frame.         */
+
+typedef enum {
+    RUI_KEY_NONE, RUI_KEY_TAB, RUI_KEY_ENTER, RUI_KEY_ESCAPE, RUI_KEY_SPACE, RUI_KEY_BACKSPACE, RUI_KEY_DELETE,
+    RUI_KEY_LEFT, RUI_KEY_RIGHT, RUI_KEY_UP, RUI_KEY_DOWN, RUI_KEY_HOME, RUI_KEY_END, RUI_KEY_PAGE_UP,
+    RUI_KEY_PAGE_DOWN, RUI_KEY_A, RUI_KEY_C, RUI_KEY_V, RUI_KEY_X, RUI_KEY_COUNT
+} rui_key;
+
+enum { RUI_MOD_SHIFT = 1, RUI_MOD_CTRL = 2, RUI_MOD_ALT = 4, RUI_MOD_SUPER = 8 };
+enum { RUI_MOUSE_LEFT = 0, RUI_MOUSE_RIGHT = 1, RUI_MOUSE_MIDDLE = 2 };
+
+void rui_input_mouse_move(rui_ctx *ctx, float x, float y);        /* logical units */
+void rui_input_mouse_button(rui_ctx *ctx, int button, bool down);
+void rui_input_mouse_leave(rui_ctx *ctx);
+void rui_input_scroll(rui_ctx *ctx, float dx, float dy);          /* wheel notches; positive dy scrolls up */
+void rui_input_key(rui_ctx *ctx, rui_key key, int mods, bool down, bool repeat);
+void rui_input_char(rui_ctx *ctx, uint32_t codepoint);            /* committed text, including IME commits */
+void rui_input_focus(rui_ctx *ctx, bool focused);                 /* window focus */
+bool rui_input_pending(const rui_ctx *ctx);                       /* events queued since the last frame */
+
+/* Clipboard hooks used by text fields. get returns a UTF-8 string valid until the next call, or NULL. */
+void rui_set_clipboard(rui_ctx *ctx, const char *(*get)(void *user), void (*set)(void *user, const char *utf8),
+                       void *user);
+
+/* ---------------------------------------------------------------------------------------------------------------- */
+/* Frame                                                                                                            */
+
+typedef struct {
+    bool   changed;       /* the quad list differs from the last presented one: draw and present */
+    bool   again;         /* layout moved under the pointer or the atlas was rebuilt: run another frame now */
+    double wake_in;       /* seconds until an animation or timer needs a frame; negative means wait for input */
+} rui_frame_result;
+
+/* width/height in logical units, scale = physical pixels per unit, time in seconds from any monotonic clock. */
+void             rui_begin_frame(rui_ctx *ctx, float width, float height, float scale, double time);
+rui_frame_result rui_end_frame(rui_ctx *ctx);
+/* Asks for another frame after `seconds` (e.g. a clock in the UI). Cleared every frame; call it each frame you need it. */
+void             rui_request_wake(rui_ctx *ctx, double seconds);
+/* Forces the next frame to report changed=true (e.g. after the backend lost its surface). */
+void             rui_invalidate(rui_ctx *ctx);
+
+/* ---------------------------------------------------------------------------------------------------------------- */
+/* Output                                                                                                           */
+
+typedef struct {
+    float    x0, y0, x1, y1;  /* physical pixels */
+    uint16_t u0, v0, u1, v1;  /* atlas texels */
+    uint32_t color;           /* 0xAABBGGRR (bytes r,g,b,a in memory on little-endian) */
+} rui_quad;
+
+typedef struct {
+    const rui_quad *quads;
+    uint32_t        quad_count;
+    /* Atlas: 2 bytes per texel (luminance, alpha) with luminance always 255, i.e. white with coverage in alpha. */
+    const uint8_t  *atlas_pixels;
+    uint32_t        atlas_size;       /* square edge in texels */
+    uint32_t        atlas_generation; /* changes when the atlas is resized or cleared: re-upload all of it */
+    uint32_t        dirty_y0, dirty_y1; /* rows changed since the last frame (full width), empty when equal */
+    rui_color       clear;            /* theme background */
+    uint32_t        width_px, height_px;
+} rui_draw_list;
+
+const rui_draw_list *rui_get_draw_list(rui_ctx *ctx); /* valid until the next rui_begin_frame() */
+
+typedef struct {
+    uint32_t nodes, quads, state_used, glyphs_cached;
+    uint32_t nodes_dropped, quads_dropped, arena_overflows; /* capacity misses this frame */
+    uint32_t glyph_rasterized;     /* glyphs or sprites rasterized this frame */
+    uint32_t atlas_resets;         /* total since creation */
+    uint32_t atlas_size;
+    uint32_t layout_passes;        /* 1 normally, 2 when an emit had to restart after an atlas reset */
+    size_t   bytes_reserved;       /* everything the context allocated */
+    size_t   arena_high_water;     /* largest per-frame arena use seen */
+    uint64_t frames, frames_changed;
+} rui_stats;
+
+rui_stats rui_get_stats(const rui_ctx *ctx);
+
+/* ---------------------------------------------------------------------------------------------------------------- */
+/* Ids. Widget ids derive from their label (text after "##" is id-only and not displayed, as in "Open##recent")    */
+/* combined with the enclosing scope. Push a scope around repeated content.                                        */
+
+rui_id rui_id_str(rui_ctx *ctx, const char *s);
+rui_id rui_id_int(rui_ctx *ctx, int64_t n);
+void   rui_push_id(rui_ctx *ctx, rui_id id);
+void   rui_pop_id(rui_ctx *ctx);
+
+/* ---------------------------------------------------------------------------------------------------------------- */
+/* Layout. Boxes nest; each lays its children out in a row or a column.                                           */
+
+typedef enum { RUI_SIZE_FIT, RUI_SIZE_FIXED, RUI_SIZE_GROW, RUI_SIZE_PCT } rui_size_kind;
+typedef struct { uint8_t kind; float value, min, max; } rui_size; /* max 0 means unbounded */
+
+static inline rui_size rui_fit(void)        { rui_size s = { RUI_SIZE_FIT, 0, 0, 0 }; return s; }
+static inline rui_size rui_fixed(float v)   { rui_size s = { RUI_SIZE_FIXED, v, 0, 0 }; return s; }
+static inline rui_size rui_grow(float w)    { rui_size s = { RUI_SIZE_GROW, w > 0 ? w : 1, 0, 0 }; return s; }
+static inline rui_size rui_pct(float p)     { rui_size s = { RUI_SIZE_PCT, p, 0, 0 }; return s; }
+
+typedef enum { RUI_COL = 0, RUI_ROW = 1 } rui_dir;
+typedef enum { RUI_ALIGN_START = 0, RUI_ALIGN_CENTER, RUI_ALIGN_END } rui_align;
+
+enum {
+    RUI_BOX_CLIP      = 1 << 0, /* clip children to the padding box */
+    RUI_BOX_SCROLL    = 1 << 1, /* vertical scrolling (implies clip) */
+    RUI_BOX_HIT       = 1 << 2, /* receives pointer interaction (see rui_box_interact) */
+    RUI_BOX_FOCUSABLE = 1 << 3, /* takes part in Tab order */
+    RUI_BOX_FLOATING  = 1 << 4, /* overlay layer, positioned by `anchor`; see rui_popup_begin */
+    RUI_BOX_SHADOW    = 1 << 5  /* soft drop shadow (floating panels) */
+};
+
+typedef struct {
+    rui_size  w, h;
+    uint8_t   dir;          /* rui_dir */
+    uint8_t   align_main;   /* along dir */
+    uint8_t   align_cross;
+    float     gap;
+    float     pad_t, pad_r, pad_b, pad_l;
+    rui_color bg, border;   /* alpha 0 means none */
+    float     border_w;     /* logical; at least one pixel when set */
+    float     radius;
+    uint32_t  flags;
+    float     anchor_x, anchor_y; /* RUI_BOX_FLOATING: position in window units */
+} rui_box;
+
+void     rui_box_begin(rui_ctx *ctx, rui_id id, const rui_box *box); /* id may be 0 for anonymous containers */
+void     rui_box_end(rui_ctx *ctx);
+void     rui_spacer(rui_ctx *ctx, rui_size w, rui_size h);
+/* Last frame's rectangle of a widget, in logical units. False if it was not on screen. */
+bool     rui_get_rect(const rui_ctx *ctx, rui_id id, rui_rect *out);
+
+/* Pointer interaction for a RUI_BOX_HIT box, resolved against the frame that was on screen. */
+typedef struct {
+    bool hovered, pressed, held, clicked, right_clicked, double_clicked, focused, activated; /* activated: click or Enter/Space when focused */
+} rui_interaction;
+rui_interaction rui_interact(rui_ctx *ctx, rui_id id);
+
+/* ---------------------------------------------------------------------------------------------------------------- */
+/* Text                                                                                                             */
+
+typedef enum { RUI_TEXT_ELIDE = 0, RUI_TEXT_WRAP, RUI_TEXT_CLIP } rui_text_overflow;
+
+typedef struct {
+    rui_font_role role;
+    float         size;   /* 0: theme text_size */
+    rui_color     color;  /* alpha 0: theme RUI_C_TEXT */
+    uint8_t       overflow;
+    uint8_t       align;  /* rui_align, horizontal */
+    rui_size      w;      /* default fit */
+} rui_text_style;
+
+void  rui_text(rui_ctx *ctx, const char *utf8, const rui_text_style *style); /* NULL style: body text */
+void  rui_textf(rui_ctx *ctx, const rui_text_style *style, const char *fmt, ...)
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((format(printf, 3, 4)))
+#endif
+    ;
+float rui_measure_text(rui_ctx *ctx, const char *utf8, rui_font_role role, float size); /* logical width */
+
+/* ---------------------------------------------------------------------------------------------------------------- */
+/* Icons and shapes: anti-aliased, rasterized once per pixel size into the atlas.                                  */
+
+typedef enum {
+    RUI_ICON_NONE, RUI_ICON_CHECK, RUI_ICON_CLOSE, RUI_ICON_CHEVRON_RIGHT, RUI_ICON_CHEVRON_DOWN, RUI_ICON_PLUS,
+    RUI_ICON_SEARCH, RUI_ICON_SHIELD, RUI_ICON_BELL, RUI_ICON_GEAR, RUI_ICON_PAUSE, RUI_ICON_PLAY, RUI_ICON_DOTS,
+    RUI_ICON_ARROW_LEFT, RUI_ICON_ARROW_RIGHT, RUI_ICON_REFRESH, RUI_ICON_FILE, RUI_ICON_FOLDER, RUI_ICON_EYE,
+    RUI_ICON_LOCK, RUI_ICON_LIST, RUI_ICON_COUNT
+} rui_icon_kind;
+
+typedef enum {
+    RUI_SHAPE_DOT, RUI_SHAPE_RING, RUI_SHAPE_SQUARE, RUI_SHAPE_DIAMOND, RUI_SHAPE_TRIANGLE, RUI_SHAPE_COUNT
+} rui_shape_kind;
+
+void rui_icon(rui_ctx *ctx, rui_icon_kind icon, float size, rui_color color); /* size 0: theme icon_size */
+void rui_shape(rui_ctx *ctx, rui_shape_kind shape, float size, rui_color color);
+
+/* ---------------------------------------------------------------------------------------------------------------- */
+/* Widgets                                                                                                          */
+
+typedef enum { RUI_BUTTON_DEFAULT, RUI_BUTTON_PRIMARY, RUI_BUTTON_GHOST, RUI_BUTTON_DANGER } rui_button_kind;
+
+typedef struct {
+    uint8_t       kind;   /* rui_button_kind */
+    rui_icon_kind icon;
+    rui_size      w;      /* default fit */
+    bool          disabled;
+} rui_button_opts;
+
+bool rui_button(rui_ctx *ctx, const char *label);
+bool rui_button_ex(rui_ctx *ctx, const char *label, const rui_button_opts *opts);
+bool rui_toggle(rui_ctx *ctx, const char *label, bool *value);   /* switch; returns true when changed */
+bool rui_checkbox(rui_ctx *ctx, const char *label, bool *value);
+void rui_separator(rui_ctx *ctx);
+void rui_section(rui_ctx *ctx, const char *label);              /* small uppercase-free caption with spacing */
+
+/* Status: a shape plus colour, so severity never depends on colour alone. */
+typedef enum { RUI_STATUS_OK, RUI_STATUS_INFO, RUI_STATUS_LOW, RUI_STATUS_WARN, RUI_STATUS_HIGH, RUI_STATUS_CRIT,
+               RUI_STATUS_IDLE } rui_status;
+void rui_status_dot(rui_ctx *ctx, rui_status status);
+void rui_status_label(rui_ctx *ctx, rui_status status, const char *label);
+void rui_badge(rui_ctx *ctx, const char *text, rui_status status);
+rui_color rui_status_color(const rui_ctx *ctx, rui_status status);
+
+/* Progress: value in [0,1], or negative for indeterminate (animates). */
+void rui_progress(rui_ctx *ctx, float value);
+
+/* Single-line text input editing a caller-owned NUL-terminated UTF-8 buffer. Returns true when the text changed. */
+typedef struct { const char *placeholder; rui_size w; bool password; bool submit_on_enter; } rui_input_opts;
+bool rui_text_input(rui_ctx *ctx, const char *id_label, char *buf, size_t cap, const rui_input_opts *opts);
+/* Caret rectangle of the focused text input (logical units), for placing a native IME window. */
+bool rui_text_input_caret(const rui_ctx *ctx, rui_rect *out);
+
+/* Scrollable region. h is usually rui_grow(1) or rui_fixed(). */
+void rui_scroll_begin(rui_ctx *ctx, const char *id_label, rui_size w, rui_size h);
+void rui_scroll_end(rui_ctx *ctx);
+
+/* Virtualized list: only rows in [*first, *last) are built. Each visible row must be wrapped in
+ * rui_list_row_begin/end. Keyboard (Up/Down/Home/End/PageUp/PageDown) moves *selected when the list has focus. */
+typedef struct {
+    int     count;
+    float   row_height;       /* 0: theme row_height */
+    int    *selected;         /* optional, -1 for none */
+    rui_size w, h;
+} rui_list_opts;
+void            rui_list_begin(rui_ctx *ctx, const char *id_label, const rui_list_opts *opts, int *first, int *last);
+rui_interaction rui_list_row_begin(rui_ctx *ctx, int index);
+void            rui_list_row_end(rui_ctx *ctx);
+void            rui_list_end(rui_ctx *ctx);
+/* Scrolls so that row `index` is visible on the next frame. */
+void            rui_list_scroll_to(rui_ctx *ctx, const char *id_label, int index);
+
+/* Popups and menus live on an overlay layer above the main tree. Open one with rui_popup_open; it closes on Escape,
+ * on a click outside it, or with rui_popup_close. Placement keeps it inside the window, flipping above the anchor
+ * when there is no room below. */
+void rui_popup_open(rui_ctx *ctx, const char *id_label, rui_rect anchor); /* anchor in logical units */
+void rui_popup_open_at_widget(rui_ctx *ctx, const char *id_label, rui_id widget);
+bool rui_popup_is_open(rui_ctx *ctx, const char *id_label);
+bool rui_popup_begin(rui_ctx *ctx, const char *id_label, rui_size w);   /* false when closed: skip the content */
+void rui_popup_end(rui_ctx *ctx);
+void rui_popup_close(rui_ctx *ctx);                                     /* closes the innermost open popup */
+
+bool rui_menu_item(rui_ctx *ctx, const char *label, const char *shortcut); /* inside a popup; closes it when chosen */
+bool rui_menu_check(rui_ctx *ctx, const char *label, bool *value);
+
+/* Pointer shape the interface wants (the backend applies it). */
+typedef enum { RUI_CURSOR_DEFAULT, RUI_CURSOR_TEXT } rui_cursor;
+rui_cursor rui_cursor_hint(const rui_ctx *ctx);
+
+/* Keyboard focus. Tab and Shift+Tab move between focusable widgets in build order. */
+rui_id rui_focused(const rui_ctx *ctx);
+void   rui_set_focus(rui_ctx *ctx, rui_id id);
+
+/* Window placement helper: places a w x h popup next to `anchor` (e.g. a tray icon) inside `work` (the monitor work
+ * area), preferring above/below as the anchor's position on the screen suggests. All rectangles in the same units. */
+rui_rect rui_place_near(rui_rect anchor, float w, float h, rui_rect work, float margin);
+
+/* Semantic tree of the last frame (role, label, rectangle, state): for tests and future accessibility bridges. */
+typedef enum { RUI_ROLE_NONE, RUI_ROLE_TEXT, RUI_ROLE_BUTTON, RUI_ROLE_TOGGLE, RUI_ROLE_CHECKBOX, RUI_ROLE_LIST,
+               RUI_ROLE_ROW, RUI_ROLE_MENU, RUI_ROLE_MENU_ITEM, RUI_ROLE_INPUT, RUI_ROLE_STATUS,
+               RUI_ROLE_PROGRESS, RUI_ROLE_SCROLL } rui_role;
+typedef struct { rui_id id; uint8_t role; bool checked, focused, disabled; rui_rect rect; const char *label; } rui_node_info;
+/* Copies up to max entries of the last completed frame; returns the total available. Labels valid until next frame. */
+uint32_t rui_get_semantics(const rui_ctx *ctx, rui_node_info *out, uint32_t max);
+
+#ifdef __cplusplus
+}
+#endif
+#endif /* RAYUI_H */
