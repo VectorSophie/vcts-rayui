@@ -58,6 +58,7 @@ static void test_create_destroy(void) {
     g_live_bytes = 0;
     rui_ctx *ctx = rui_create(&c);
     CHECK(ctx != NULL);
+    if (!ctx) return;
     rui_stats st = rui_get_stats(ctx);
     CHECKF(st.bytes_reserved == g_live_bytes, "reserved %zu live %zu", st.bytes_reserved, g_live_bytes);
     CHECKF(st.bytes_reserved < 4u << 20, "default context reserves %zu bytes", st.bytes_reserved);

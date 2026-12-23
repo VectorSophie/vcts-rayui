@@ -28,6 +28,9 @@ static struct {
     int          lw, lh;            /* logical size */
     int          min_w, min_h;
     double       deadline;          /* absolute time a timer wants a frame, < 0 none */
+    double       last_frame;        /* when the last frame was built */
+    double       min_interval;      /* 1 / monitor refresh rate: frames are never built faster */
+    atomic_int   open_flag;         /* for rui_window_wake from other threads */
     bool         need_frame;        /* input, resize, expose, first frame */
     atomic_int   woken;
     rui_window_stats stats;
@@ -218,6 +221,14 @@ bool rui_window_open(rui_ctx *ctx, const rui_window_desc *d) {
     SetExitKey(KEY_NULL);  /* raylib closes on Escape by default; Escape belongs to the interface */
     W.win = glfwGetCurrentContext();
     W.open = true;
+    atomic_store(&W.open_flag, 1);
+    {
+        GLFWmonitor *pm = glfwGetPrimaryMonitor();
+        const GLFWvidmode *vm = pm ? glfwGetVideoMode(pm) : NULL;
+        int hz = vm && vm->refreshRate >= 30 && vm->refreshRate <= 500 ? vm->refreshRate : 60;
+        W.min_interval = 1.0 / (double)hz;
+        W.last_frame = 0;
+    }
     W.close_requested = false;
     W.visible = false;
     W.focused = true;
@@ -274,7 +285,7 @@ void rui_window_place_near(rui_rect anchor) {
 
 void rui_window_wake(void) {
     atomic_store(&W.woken, 1);
-    glfwPostEmptyEvent(); /* documented as callable from any thread */
+    if (atomic_load(&W.open_flag)) glfwPostEmptyEvent(); /* callable from any thread, but only while GLFW is up */
 }
 
 void rui_window_screenshot(const char *path) {
@@ -286,6 +297,7 @@ void rui_window_screenshot(const char *path) {
 void rui_window_close(rui_ctx *ctx) {
     (void)ctx;
     if (!W.open) return;
+    atomic_store(&W.open_flag, 0);
     rui__rl_release();
     CloseWindow();
     if (W.ctx) rui_set_clipboard(W.ctx, NULL, NULL, NULL);
@@ -355,19 +367,30 @@ bool rui_window_step(rui_ctx *ctx, rui_build_fn build, void *user) {
     if (W.close_requested) return false;
 
     bool timer = W.deadline >= 0 && now() >= W.deadline;
-    bool woken = atomic_exchange(&W.woken, 0) != 0;
-    if (W.need_frame || woken || timer || rui_input_pending(ctx)) {
-        W.need_frame = false;
-        if (!W.visible && W.stats.frames_drawn == 0) {
-            /* first frame: draw hidden so glyphs are rasterized at the final scale, then show */
-            W.visible = true;
-            build_and_draw(ctx, build, user);
-            W.visible = false;
-            rui_window_set_visible(true);
-            W.need_frame = true;
-        } else {
-            build_and_draw(ctx, build, user);
-        }
+    bool want = W.need_frame || timer || atomic_load(&W.woken) || rui_input_pending(ctx);
+    if (!want) return true;
+    /* pace: never build faster than the display refreshes. Input arriving in between stays queued (in order) and is
+     * handled by the next frame; without this a burst of wakeups (e.g. 200 events/s from a worker) draws 200 frames
+     * per second where the display can show 60. */
+    double since = now() - W.last_frame;
+    if (W.visible && W.last_frame > 0 && since < W.min_interval) {
+        glfwWaitEventsTimeout(W.min_interval - since);
+        W.stats.waits++;
+        return !W.close_requested;
+    }
+    atomic_store(&W.woken, 0);
+    W.need_frame = false;
+    W.last_frame = now();
+    if (!W.visible && W.stats.frames_drawn == 0) {
+        /* first frame: draw hidden so glyphs are rasterized at the final scale, then show */
+        W.visible = true;
+        build_and_draw(ctx, build, user);
+        W.visible = false;
+        rui_window_set_visible(true);
+        W.need_frame = true;
+        W.last_frame = 0;
+    } else {
+        build_and_draw(ctx, build, user);
     }
     return !W.close_requested;
 }

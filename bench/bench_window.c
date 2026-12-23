@@ -102,8 +102,9 @@ int main(int argc, char **argv) {
     w1 = rui_window_get_stats();
     double el = now_s() - i0, cp = cpu_s() - c0;
     uint64_t drawn = w1.frames_drawn - w0.frames_drawn;
-    printf("changing frames: %d steps, %llu drawn, wall %.3f ms/frame, cpu %.3f ms/frame (build %.3f, draw+present %.3f)\n",
-           frames, (unsigned long long)drawn, el * 1e3 / frames, cp * 1e3 / frames, build_ms / frames, draw_ms / frames);
+    printf("changing frames: %d steps, %llu drawn (paced to the display rate), wall %.3f ms/step, cpu %.3f ms per drawn frame "
+           "(last build %.3f, last draw+present %.3f)\n", frames, (unsigned long long)drawn, el * 1e3 / frames,
+           drawn ? cp * 1e3 / (double)drawn : 0.0, build_ms / frames, draw_ms / frames);
 
     /* frames that do not change: the same pointer position every step */
     c0 = cpu_s();

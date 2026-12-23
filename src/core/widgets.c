@@ -64,7 +64,9 @@ bool rui_button_ex(rui_ctx *ctx, const char *label, const rui_button_opts *opts)
     const char *disp; size_t dlen;
     rui_id id = rui__label_id(ctx, label, &disp, &dlen);
     rui_state *st = rui__state(ctx, id);
-    rui_interaction in = opts->disabled ? (rui_interaction){ 0 } : rui_interact(ctx, id);
+    rui_interaction in;
+    memset(&in, 0, sizeof in);
+    if (!opts->disabled) in = rui_interact(ctx, id);
     float hot = 0, act = 0;
     if (st) {
         st->hot = rui__anim(ctx, st->hot, in.hovered || in.held ? 1.0f : 0.0f);

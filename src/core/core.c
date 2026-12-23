@@ -429,6 +429,7 @@ static void resolve_input(rui_ctx *ctx) {
         case RUI_EV_CHAR:
             if (ctx->char_n < RUI_FRAME_CHARS) ctx->chars[ctx->char_n++] = e->key_or_cp;
             break;
+        default: break;
         }
     }
     if (consumed < ctx->event_count) {
@@ -598,11 +599,13 @@ void rui_request_wake(rui_ctx *ctx, double seconds) {
 void rui_invalidate(rui_ctx *ctx) { ctx->invalidated = true; }
 
 static uint64_t hash_quads(const rui_quad *q, uint32_t n) {
-    const uint64_t *w = (const uint64_t *)(const void *)q;
+    const unsigned char *b = (const unsigned char *)q;
     size_t words = (size_t)n * sizeof(rui_quad) / 8;
     uint64_t h = 0x9E3779B97F4A7C15ull ^ n;
     for (size_t i = 0; i < words; i++) {
-        h ^= w[i];
+        uint64_t w;
+        memcpy(&w, b + i * 8, 8); /* memcpy keeps this free of aliasing UB; compilers emit a plain load */
+        h ^= w;
         h *= 0xbf58476d1ce4e5b9ull;
         h ^= h >> 31;
     }
@@ -698,14 +701,14 @@ void rui_textf(rui_ctx *ctx, const rui_text_style *style, const char *fmt, ...) 
     char small[256];
     va_list ap;
     va_start(ap, fmt);
-    int n = vsnprintf(small, sizeof small, fmt, ap);
+    int n = vsnprintf(small, sizeof small, fmt, ap); /* NOLINT(clang-analyzer-valist.Uninitialized) */
     va_end(ap);
     if (n < 0) return;
     if ((size_t)n < sizeof small) { rui_text(ctx, small, style); return; }
     char *big = rui__arena_alloc(&ctx->arena[ctx->cur], (size_t)n + 1);
     if (!big) { rui_text(ctx, small, style); return; } /* truncated rather than dropped */
     va_start(ap, fmt);
-    vsnprintf(big, (size_t)n + 1, fmt, ap);
+    vsnprintf(big, (size_t)n + 1, fmt, ap); /* NOLINT(clang-analyzer-valist.Uninitialized): va_start just above */
     va_end(ap);
     rui_text(ctx, big, style);
 }
