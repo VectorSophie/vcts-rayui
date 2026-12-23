@@ -17,7 +17,8 @@ int main(int argc, char **argv) {
     rui_window_desc d = { "vcts-rayui sample", 900, 560, 640, 400, RUI_WIN_RESIZABLE, { 0, 0, 0, 0 } };
     if (!rui_window_open(ctx, &d)) { fprintf(stderr, "no window\n"); rui_destroy(ctx); return 1; }
     if (shot) {
-        for (int i = 0; i < 4 && rui_window_step(ctx, build, &s); i++) {}
+        /* step until the window has been drawn visibly; a further step would sleep until input */
+        while (rui_window_get_stats().frames_drawn < 2 && rui_window_step(ctx, build, &s)) {}
         rui_window_screenshot(shot);
         rui_window_step(ctx, build, &s);
         rui_window_close(ctx);

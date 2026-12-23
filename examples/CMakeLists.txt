@@ -13,3 +13,12 @@ endfunction()
 
 rayui_example(sample_window sample_window.c ../tests/sample_ui.c)
 target_include_directories(sample_window PRIVATE ../tests)
+
+if(TARGET vcts_rayui_tray)
+  rayui_example(status_popup status_popup.c)
+  target_link_libraries(status_popup PRIVATE vcts_rayui_tray)
+  find_package(Threads REQUIRED)
+  target_link_libraries(status_popup PRIVATE Threads::Threads)
+endif()
+
+rayui_example(gallery gallery.c)

@@ -13,6 +13,7 @@
 #include <math.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static struct {
@@ -121,7 +122,7 @@ static void on_fbsize(GLFWwindow *w, int fw, int fh) {
 static void on_content_scale(GLFWwindow *w, float sx, float sy) {
     if (W.prev_scale) W.prev_scale(w, sx, sy);
     (void)sy;
-    if (sx > 0 && fabsf(sx - W.scale) > 0.01f) {
+    if (sx > 0 && fabsf(sx - W.scale) > 0.01f && !getenv("RAYUI_SCALE")) {
         /* moved to a monitor with another scale: keep the logical size; glyphs re-rasterize at the new pixel size */
         W.scale = sx;
         glfwSetWindowSize(w, (int)lroundf((float)W.lw * sx), (int)lroundf((float)W.lh * sx));
@@ -178,6 +179,8 @@ static void place(const rui_window_desc *d) {
     mon_info m;
     if (!monitor_at(cx, cy, &m)) return;
     W.scale = m.scale;
+    const char *force = getenv("RAYUI_SCALE"); /* screenshots and tests at fractional scales on any display */
+    if (force && atof(force) >= 0.5 && atof(force) <= 4.0) W.scale = (float)atof(force);
     int pw = (int)lroundf((float)W.lw * W.scale), ph = (int)lroundf((float)W.lh * W.scale);
     glfwSetWindowSize(W.win, pw, ph);
     rui_rect work = { (float)m.x, (float)m.y, (float)m.w, (float)m.h };
