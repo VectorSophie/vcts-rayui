@@ -66,7 +66,13 @@ void       rui_destroy(rui_ctx *ctx);         /* NULL-safe; frees everything the
 /* Registers a TrueType/OpenType (CFF) font. With copy=false the caller keeps the bytes alive until rui_destroy().
  * index selects a face inside a .ttc collection (0 otherwise). Returns RUI_NO_FONT if the data is not a font. */
 rui_font rui_font_add_memory(rui_ctx *ctx, const void *data, size_t size, int index, bool copy);
-rui_font rui_font_add_file(rui_ctx *ctx, const char *path, int index); /* UTF-8 path; the file is read once */
+/* The file is memory-mapped (read-only), not copied: only pages holding glyphs that are drawn become resident, which
+ * matters for 15-20 MB CJK fonts. UTF-8 path. */
+rui_font rui_font_add_file(rui_ctx *ctx, const char *path, int index);
+/* Finds an installed CJK-capable system font (Windows: Microsoft YaHei, Yu Gothic, Malgun Gothic; Linux: Noto Sans
+ * CJK, WenQuanYi, Droid Sans Fallback; macOS: PingFang, Hiragino) and adds it. RUI_NO_FONT if none is found.
+ * Chain it last with rui_font_set_fallback so bundled fonts stay preferred. */
+rui_font rui_font_add_system_fallback(rui_ctx *ctx);
 /* Glyphs missing from `font` are looked up in `fallback`, then in its fallback, and so on (cycles are ignored). */
 bool     rui_font_set_fallback(rui_ctx *ctx, rui_font font, rui_font fallback);
 
@@ -309,12 +315,15 @@ typedef struct {
     rui_icon_kind icon;
     rui_size      w;      /* default fit */
     bool          disabled;
+    bool          selected; /* navigation rows: the current item */
 } rui_button_opts;
 
 bool rui_button(rui_ctx *ctx, const char *label);
 bool rui_button_ex(rui_ctx *ctx, const char *label, const rui_button_opts *opts);
 bool rui_toggle(rui_ctx *ctx, const char *label, bool *value);   /* switch; returns true when changed */
 bool rui_checkbox(rui_ctx *ctx, const char *label, bool *value);
+/* Segmented control: one of n options; returns true when *selected changed. Arrow keys move when focused. */
+bool rui_segmented(rui_ctx *ctx, const char *id_label, const char *const *labels, int n, int *selected);
 void rui_separator(rui_ctx *ctx);
 void rui_section(rui_ctx *ctx, const char *label);              /* small uppercase-free caption with spacing */
 

@@ -80,7 +80,8 @@ bool rui_button_ex(rui_ctx *ctx, const char *label, const rui_button_opts *opts)
         bg = mix(bg, (rui_color){ 0, 0, 0, 255 }, 0.12f * act);
         break;
     case RUI_BUTTON_GHOST:
-        bg = over((rui_color){ 0, 0, 0, 0 }, c[RUI_C_HOVER], hot);
+        bg = over((rui_color){ 0, 0, 0, 0 }, c[RUI_C_HOVER], opts->selected ? 1.6f : hot);
+        if (opts->selected) bg = over(bg, c[RUI_C_HOVER], hot);
         if (act > 0) bg = over(bg, c[RUI_C_PRESSED], act);
         border = (rui_color){ 0, 0, 0, 0 };
         fg = c[RUI_C_TEXT];
@@ -184,6 +185,53 @@ static bool row_control(rui_ctx *ctx, const char *label, bool *value, bool is_sw
 
 bool rui_toggle(rui_ctx *ctx, const char *label, bool *value) { return row_control(ctx, label, value, true); }
 bool rui_checkbox(rui_ctx *ctx, const char *label, bool *value) { return row_control(ctx, label, value, false); }
+
+/* ---- segmented control ------------------------------------------------------------------------------------- */
+bool rui_segmented(rui_ctx *ctx, const char *id_label, const char *const *labels, int n, int *selected) {
+    rui_id id = rui__label_id(ctx, id_label, NULL, NULL);
+    const rui_color *c = tok(ctx);
+    bool changed = false;
+    int sel = selected ? *selected : 0;
+    if (ctx->focused == id && n > 0) {
+        if (rui__key_pressed(ctx, RUI_KEY_LEFT, NULL) && sel > 0) { sel--; changed = true; }
+        if (rui__key_pressed(ctx, RUI_KEY_RIGHT, NULL) && sel < n - 1) { sel++; changed = true; }
+    }
+    rui_box b;
+    memset(&b, 0, sizeof b);
+    b.dir = RUI_ROW; b.h = rui_fixed(ctx->theme.control_height - 2); b.pad_l = b.pad_r = b.pad_t = b.pad_b = 2; b.gap = 2;
+    b.bg = c[RUI_C_SURFACE_ALT]; b.radius = ctx->theme.radius + 1; b.border = c[RUI_C_BORDER]; b.border_w = 1;
+    b.flags = RUI_BOX_FOCUSABLE;
+    rui_state *gst = rui__state(ctx, id);
+    (void)gst;
+    rui_box_begin(ctx, id, &b);
+    rui_push_id(ctx, id);
+    for (int i = 0; i < n; i++) {
+        rui_id sid = rui_id_int(ctx, i);
+        rui_state *st = rui__state(ctx, sid);
+        rui_interaction in = rui_interact(ctx, sid);
+        if (in.clicked || in.pressed) { if (sel != i) changed = true; sel = i; ctx->focused = id; ctx->focus_visible = false; }
+        float hot = 0;
+        if (st) { st->hot = rui__anim(ctx, st->hot, in.hovered ? 1.0f : 0.0f); hot = st->hot; }
+        bool on = sel == i;
+        rui_box sb;
+        memset(&sb, 0, sizeof sb);
+        sb.dir = RUI_ROW; sb.h = rui_grow(1); sb.pad_l = sb.pad_r = 10; sb.align_cross = RUI_ALIGN_CENTER;
+        sb.radius = ctx->theme.radius;
+        sb.bg = on ? c[RUI_C_RAISED] : over((rui_color){ 0, 0, 0, 0 }, c[RUI_C_HOVER], hot);
+        if (on) { sb.border = c[RUI_C_BORDER_STRONG]; sb.border_w = 1; }
+        sb.flags = RUI_BOX_HIT;
+        rui_box_begin(ctx, sid, &sb);
+        rui_node *nd = open_node(ctx);
+        if (nd) { nd->role = RUI_ROLE_BUTTON; nd->label = labels[i]; nd->checked = on; }
+        text_in(ctx, labels[i], on ? RUI_F_STRONG : RUI_F_BODY, ctx->theme.small_size + 0.5f,
+                on ? c[RUI_C_TEXT] : c[RUI_C_TEXT_MUTED], rui_fit(), RUI_TEXT_CLIP, RUI_ALIGN_CENTER);
+        rui_box_end(ctx);
+    }
+    rui_pop_id(ctx);
+    rui_box_end(ctx);
+    if (changed && selected) *selected = sel;
+    return changed;
+}
 
 /* ---- static decorations --------------------------------------------------------------------------------------- */
 void rui_separator(rui_ctx *ctx) {

@@ -1,4 +1,7 @@
 /* Fonts (stb_truetype), UTF-8, glyph lookup with fallback chains, measurement and line breaking. */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L /* O_CLOEXEC, mmap */
+#endif
 #include "internal.h"
 
 #include <stdio.h>
@@ -24,6 +27,8 @@ struct rui_font_slot {
     stbtt_fontinfo info;
     unsigned char *data;
     bool           owned;
+    void          *map;      /* non-NULL: data is a read-only file mapping of map_size bytes */
+    size_t         map_size;
     int            fallback;
     int            ascent, descent, line_gap; /* font units */
     float          em_scale;                  /* pixels per font unit at 1 px em */
@@ -88,21 +93,88 @@ rui_font rui_font_add_memory(rui_ctx *ctx, const void *data, size_t size, int in
     return ctx->font_count++;
 }
 
+/* ---- read-only file mappings ---------------------------------------------------------------------------------- */
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+static void *map_file(const char *path, size_t *size) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, NULL, 0);
+    if (n <= 0 || n > 4096) return NULL;
+    wchar_t wpath[4096];
+    MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, n);
+    HANDLE f = CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return NULL;
+    LARGE_INTEGER sz;
+    void *p = NULL;
+    if (GetFileSizeEx(f, &sz) && sz.QuadPart > 0 && sz.QuadPart < (64LL << 20)) {
+        HANDLE m = CreateFileMappingW(f, NULL, PAGE_READONLY, 0, 0, NULL);
+        if (m) { p = MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0); CloseHandle(m); }
+        *size = (size_t)sz.QuadPart;
+    }
+    CloseHandle(f);
+    return p;
+}
+static void unmap_file(void *p, size_t size) { (void)size; UnmapViewOfFile(p); }
+#else
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+static void *map_file(const char *path, size_t *size) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return NULL;
+    struct stat st;
+    void *p = NULL;
+    if (fstat(fd, &st) == 0 && st.st_size > 0 && st.st_size < (64LL << 20)) {
+        p = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+        if (p == MAP_FAILED) p = NULL;
+        *size = (size_t)st.st_size;
+    }
+    close(fd);
+    return p;
+}
+static void unmap_file(void *p, size_t size) { munmap(p, size); }
+#endif
+
 rui_font rui_font_add_file(rui_ctx *ctx, const char *path, int index) {
-    FILE *fp = fopen(path, "rb"); /* UTF-8 paths on Windows: see rui_font_add_memory; the raylib layer wraps this */
-    if (!fp) return RUI_NO_FONT;
-    long size = -1;
-    if (fseek(fp, 0, SEEK_END) == 0) size = ftell(fp);
-    if (size <= 0 || size > (64L << 20) || fseek(fp, 0, SEEK_SET) != 0) { fclose(fp); return RUI_NO_FONT; }
-    unsigned char *buf = rui__alloc(ctx, (size_t)size);
-    if (!buf) { fclose(fp); return RUI_NO_FONT; }
-    size_t got = fread(buf, 1, (size_t)size, fp);
-    fclose(fp);
-    if (got != (size_t)size) { rui__free(ctx, buf); return RUI_NO_FONT; }
-    rui_font f = rui_font_add_memory(ctx, buf, (size_t)size, index, false);
-    if (f == RUI_NO_FONT) { rui__free(ctx, buf); return RUI_NO_FONT; }
-    ctx->fonts[f]->owned = true;
+    if (!path) return RUI_NO_FONT;
+    size_t size = 0;
+    void *map = map_file(path, &size);
+    if (!map) return RUI_NO_FONT;
+    rui_font f = rui_font_add_memory(ctx, map, size, index, false);
+    if (f == RUI_NO_FONT) { unmap_file(map, size); return RUI_NO_FONT; }
+    ctx->fonts[f]->map = map;
+    ctx->fonts[f]->map_size = size;
     return f;
+}
+
+rui_font rui_font_add_system_fallback(rui_ctx *ctx) {
+    static const char *const candidates[] = {
+#if defined(_WIN32)
+        "%WINDIR%\\Fonts\\msyh.ttc", "%WINDIR%\\Fonts\\YuGothM.ttc", "%WINDIR%\\Fonts\\malgun.ttf",
+        "%WINDIR%\\Fonts\\msgothic.ttc",
+#elif defined(__APPLE__)
+        "/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+#else
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",
+        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+#endif
+    };
+    for (size_t i = 0; i < sizeof candidates / sizeof candidates[0]; i++) {
+        char path[512];
+        const char *c = candidates[i];
+#if defined(_WIN32)
+        const char *win = getenv("WINDIR");
+        if (!strncmp(c, "%WINDIR%", 8)) { snprintf(path, sizeof path, "%s%s", win ? win : "C:\\Windows", c + 8); c = path; }
+#endif
+        rui_font f = rui_font_add_file(ctx, c, 0);
+        if (f != RUI_NO_FONT) return f;
+        (void)path;
+    }
+    return RUI_NO_FONT;
 }
 
 bool rui_font_set_fallback(rui_ctx *ctx, rui_font font, rui_font fallback) {
@@ -115,7 +187,8 @@ bool rui_font_set_fallback(rui_ctx *ctx, rui_font font, rui_font fallback) {
 
 void rui__fonts_free(rui_ctx *ctx) {
     for (int i = 0; i < ctx->font_count; i++) {
-        if (ctx->fonts[i]->owned) rui__free(ctx, ctx->fonts[i]->data);
+        if (ctx->fonts[i]->map) unmap_file(ctx->fonts[i]->map, ctx->fonts[i]->map_size);
+        else if (ctx->fonts[i]->owned) rui__free(ctx, ctx->fonts[i]->data);
         rui__free(ctx, ctx->fonts[i]);
         ctx->fonts[i] = NULL;
     }
