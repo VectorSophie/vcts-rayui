@@ -269,7 +269,7 @@ size_t   rui__wrap_line(rui_ctx *ctx, rui_font font, float size, const char *s, 
 /* atlas.c */
 bool              rui__atlas_init(rui_ctx *ctx);
 void              rui__atlas_free(rui_ctx *ctx);
-const rui_sprite *rui__glyph_sprite(rui_ctx *ctx, int font, int glyph, float size_px);
+const rui_sprite *rui__glyph_sprite(rui_ctx *ctx, int font, int glyph, float size_px, int phase); /* phase: x offset in quarter pixels */
 const rui_sprite *rui__fill_sprite(rui_ctx *ctx, int radius_px);
 const rui_sprite *rui__ring_sprite(rui_ctx *ctx, int radius_px, int width_px);
 const rui_sprite *rui__shadow_sprite(rui_ctx *ctx, int radius_px, int blur_px);

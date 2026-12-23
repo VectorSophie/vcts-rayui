@@ -22,3 +22,4 @@ if(TARGET vcts_rayui_tray)
 endif()
 
 rayui_example(gallery gallery.c)
+rayui_example(hello hello.c)

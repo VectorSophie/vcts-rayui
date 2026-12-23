@@ -67,8 +67,9 @@ typedef struct {
 } rui_window_stats;
 rui_window_stats rui_window_get_stats(void);
 
-/* Saves the next drawn frame as PNG (forces a redraw). For documentation and tests. */
-void rui_window_screenshot(const char *path);
+/* Builds and draws a frame now and saves it as PNG. For documentation and tests. Returns false if no window is open
+ * or the file could not be written. */
+bool rui_window_screenshot(rui_ctx *ctx, rui_build_fn build, void *user, const char *path);
 
 #ifdef __cplusplus
 }

@@ -313,20 +313,20 @@ size_t rui__wrap_line(rui_ctx *ctx, rui_font font, float size, const char *s, si
 }
 
 /* ---- glyph bitmaps for the atlas ------------------------------------------------------------------------------ */
-bool rui__glyph_bitmap(rui_ctx *ctx, int font, int glyph, float size_px, uint8_t **out, int *w, int *h, int *ox,
-                       int *oy);
-bool rui__glyph_bitmap(rui_ctx *ctx, int font, int glyph, float size_px, uint8_t **out, int *w, int *h, int *ox,
-                       int *oy) {
+bool rui__glyph_bitmap(rui_ctx *ctx, int font, int glyph, float size_px, float shift_x, uint8_t **out, int *w, int *h,
+                       int *ox, int *oy);
+bool rui__glyph_bitmap(rui_ctx *ctx, int font, int glyph, float size_px, float shift_x, uint8_t **out, int *w, int *h,
+                       int *ox, int *oy) {
     rui_font_slot *f = ctx->fonts[font];
     float s = f->em_scale * size_px;
     int x0, y0, x1, y1;
-    stbtt_GetGlyphBitmapBox(&f->info, glyph, s, s, &x0, &y0, &x1, &y1);
+    stbtt_GetGlyphBitmapBoxSubpixel(&f->info, glyph, s, s, shift_x, 0, &x0, &y0, &x1, &y1);
     *w = x1 - x0; *h = y1 - y0; *ox = x0; *oy = y0;
     if (*w <= 0 || *h <= 0) { *w = *h = 0; return true; } /* blank glyph (space) */
     if (*w > 1024 || *h > 1024) return false;
     size_t need = (size_t)(*w) * (size_t)(*h);
     if (need > ctx->raster_scratch_cap) return false;
-    stbtt_MakeGlyphBitmap(&f->info, ctx->raster_scratch, *w, *h, *w, s, s, glyph);
+    stbtt_MakeGlyphBitmapSubpixel(&f->info, ctx->raster_scratch, *w, *h, *w, s, s, shift_x, 0, glyph);
     *out = ctx->raster_scratch;
     return true;
 }

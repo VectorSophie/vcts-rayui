@@ -196,6 +196,9 @@ static void place(const rui_window_desc *d) {
     glfwSetWindowPos(W.win, (int)r.x, (int)r.y);
 }
 
+static void build_and_draw(rui_ctx *ctx, rui_build_fn build, void *user);
+static double now(void);
+
 /* ---- lifecycle ------------------------------------------------------------------------------------------------ */
 bool rui_window_open(rui_ctx *ctx, const rui_window_desc *d) {
     if (W.open || !ctx) return false;
@@ -288,10 +291,19 @@ void rui_window_wake(void) {
     if (atomic_load(&W.open_flag)) glfwPostEmptyEvent(); /* callable from any thread, but only while GLFW is up */
 }
 
-void rui_window_screenshot(const char *path) {
-    snprintf(W.shot_path, sizeof W.shot_path, "%s", path ? path : "");
-    if (W.ctx) rui_invalidate(W.ctx);
-    W.need_frame = true;
+bool rui_window_screenshot(rui_ctx *ctx, rui_build_fn build, void *user, const char *path) {
+    if (!W.open || !ctx || !path || !*path) return false;
+    snprintf(W.shot_path, sizeof W.shot_path, "%s", path);
+    rui_invalidate(ctx);
+    glfwPollEvents();
+    bool was_visible = W.visible;
+    W.visible = true; /* a hidden window still has a back buffer to read */
+    build_and_draw(ctx, build, user);
+    W.visible = was_visible;
+    W.last_frame = now();
+    FILE *f = fopen(path, "rb");
+    if (f) fclose(f);
+    return f != NULL;
 }
 
 void rui_window_close(rui_ctx *ctx) {

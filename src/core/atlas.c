@@ -5,8 +5,8 @@
 
 #define WHITE_BLOCK 4
 
-bool rui__glyph_bitmap(rui_ctx *ctx, int font, int glyph, float size_px, uint8_t **out, int *w, int *h, int *ox,
-                       int *oy);
+bool rui__glyph_bitmap(rui_ctx *ctx, int font, int glyph, float size_px, float shift_x, uint8_t **out, int *w, int *h,
+                       int *ox, int *oy);
 
 static void atlas_clear(rui_ctx *ctx) {
     memset(ctx->atlas, 0, (size_t)ctx->atlas_size * ctx->atlas_size);
@@ -150,14 +150,15 @@ static uint64_t make_key(unsigned kind, uint64_t a, uint64_t b, uint64_t c) {
 }
 
 /* ---- sprites -------------------------------------------------------------------------------------------------- */
-const rui_sprite *rui__glyph_sprite(rui_ctx *ctx, int font, int glyph, float size_px) {
+const rui_sprite *rui__glyph_sprite(rui_ctx *ctx, int font, int glyph, float size_px, int phase) {
     uint32_t q = (uint32_t)lroundf(size_px * 4.0f);
-    uint64_t key = make_key(RUI_SPR_GLYPH, (uint64_t)glyph, (uint64_t)font, q);
+    /* key: glyph (20 bits) | font (4 bits) and phase (2 bits) | size in quarter pixels (14 bits) */
+    uint64_t key = make_key(RUI_SPR_GLYPH, (uint64_t)glyph, (uint64_t)font | ((uint64_t)(phase & 3) << 8), q);
     const rui_sprite *s = sprite_get(ctx, key);
     if (s || ctx->atlas_full_this_emit) return s;
     uint8_t *bmp = NULL;
     int w, h, ox, oy;
-    if (!rui__glyph_bitmap(ctx, font, glyph, (float)q / 4.0f, &bmp, &w, &h, &ox, &oy)) return NULL;
+    if (!rui__glyph_bitmap(ctx, font, glyph, (float)q / 4.0f, (float)(phase & 3) * 0.25f, &bmp, &w, &h, &ox, &oy)) return NULL;
     return sprite_store(ctx, key, bmp, w, h, ox, oy);
 }
 

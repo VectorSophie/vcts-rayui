@@ -93,9 +93,14 @@ static void glyph_run(rui_ctx *ctx, irect clip, rui_font font, float size_px, co
         if (g->font < 0) break;
         float adv = g->advance * rui__font_scale(ctx, g->font, size_px);
         if (cp != ' ') {
-            const rui_sprite *sp = rui__glyph_sprite(ctx, g->font, g->glyph, size_px);
+            /* subpixel positioning: the glyph is rasterized at the pen's quarter-pixel phase and placed on whole pixels,
+             * so spacing follows the font's advances instead of accumulating rounding */
+            float fl = floorf(pen);
+            int phase = (int)lroundf((pen - fl) * 4.0f);
+            if (phase == 4) { phase = 0; fl += 1.0f; }
+            const rui_sprite *sp = rui__glyph_sprite(ctx, g->font, g->glyph, size_px, phase);
             if (sp && sp->w) {
-                int32_t gx = (int32_t)lroundf(pen) + sp->ox, gy = baseline + sp->oy;
+                int32_t gx = (int32_t)fl + sp->ox, gy = baseline + sp->oy;
                 quad(ctx, clip, gx, gy, gx + sp->w, gy + sp->h, sp->x, sp->y, sp->x + sp->w, sp->y + sp->h, color);
             }
         }

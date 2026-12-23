@@ -21,8 +21,7 @@ int main(void) {
     rui_window_desc d = { "gpu test", 640, 400, 0, 0, RUI_WIN_NO_VSYNC, { 0, 0, 0, 0 } };
     if (!rui_window_open(ctx, &d)) { printf("SKIP: no GL window\n"); return 77; }
     while (rui_window_get_stats().frames_drawn < 2 && rui_window_step(ctx, build, NULL)) {}
-    rui_window_screenshot("gpu_frame.png");
-    rui_window_step(ctx, build, NULL);
+    CHECK(rui_window_screenshot(ctx, build, NULL, "gpu_frame.png"));
     swr_image ref = { 0 }, gpu = { 0 };
     swr_render(&ref, rui_get_draw_list(ctx)); /* the draw list of the frame just presented */
     rui_window_close(ctx);

@@ -318,8 +318,7 @@ int main(int argc, char **argv) {
     if (shot) {
         /* step until the window has been drawn visibly; a further step would sleep until input */
         while (rui_window_get_stats().frames_drawn < 2 && rui_window_step(ctx, build, &g)) {}
-        rui_window_screenshot(shot);
-        rui_window_step(ctx, build, &g);
+        if (!rui_window_screenshot(ctx, build, &g, shot)) fprintf(stderr, "screenshot failed: %s\n", shot);
         rui_window_close(ctx);
     } else {
         rui_window_run(ctx, build, &g);
