@@ -41,7 +41,7 @@ void swr_render(swr_image *img, const rui_draw_list *dl) {
             for (int x = x0 < 0 ? 0 : x0; x < x1 && x < w; x++) {
                 uint32_t u = (uint32_t)((float)q->u0 + ((float)(x - x0) + 0.5f) * du);
                 if (u >= as) u = as - 1;
-                unsigned cov = dl->atlas_pixels[((size_t)v * as + u) * 2 + 1];
+                unsigned cov = dl->atlas_pixels[(size_t)v * as + u];
                 unsigned a = cov * ca / 255;
                 if (!a) continue;
                 uint8_t *d = img->rgba + ((size_t)y * (size_t)w + (size_t)x) * 4;

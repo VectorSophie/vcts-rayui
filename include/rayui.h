@@ -50,7 +50,7 @@ typedef struct {
     uint32_t state_slots;       /* retained per-widget state entries, rounded up to a power of two (default 2048) */
     uint32_t glyph_slots;       /* cached glyph/sprite entries, power of two (default 4096) */
     uint32_t atlas_min;         /* initial atlas edge in pixels (default 512) */
-    uint32_t atlas_max;         /* largest atlas edge; when full at this size the atlas is cleared (default 2048) */
+    uint32_t atlas_max;         /* largest atlas edge; when full at this size the atlas is cleared (default 1024) */
     void *(*alloc)(size_t size, void *user); /* NULL: malloc/free */
     void  (*free)(void *ptr, void *user);
     void   *alloc_user;
@@ -183,7 +183,8 @@ typedef struct {
 typedef struct {
     const rui_quad *quads;
     uint32_t        quad_count;
-    /* Atlas: 2 bytes per texel (luminance, alpha) with luminance always 255, i.e. white with coverage in alpha. */
+    /* Atlas: one byte of coverage per texel. Draw it as white with coverage as alpha (the raylib backend uses a
+     * two-line shader; elsewhere expand to luminance-alpha or use a swizzle). */
     const uint8_t  *atlas_pixels;
     uint32_t        atlas_size;       /* square edge in texels */
     uint32_t        atlas_generation; /* changes when the atlas is resized or cleared: re-upload all of it */

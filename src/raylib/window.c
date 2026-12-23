@@ -15,6 +15,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 static struct {
     rui_ctx     *ctx;
@@ -290,6 +293,11 @@ void rui_window_close(rui_ctx *ctx) {
     W.visible = false;
     W.win = NULL;
     W.ctx = NULL;
+#if defined(__GLIBC__)
+    /* The GL driver frees tens of megabytes on teardown, but glibc keeps freed heap: measured 115 MB vs 71 MB RSS
+     * after 30 open/close cycles on Mesa llvmpipe. Returning it is what makes closing the window worth it. */
+    malloc_trim(0);
+#endif
 }
 
 /* ---- the loop ------------------------------------------------------------------------------------------------- */

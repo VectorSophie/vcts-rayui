@@ -10,7 +10,7 @@
 #define RUI_MAX_FONTS      16
 #define RUI_ID_STACK       32
 #define RUI_PARENT_STACK   64
-#define RUI_EVENT_QUEUE    256   /* input events between frames; overflow drops mouse moves first */
+#define RUI_EVENT_QUEUE    512   /* input events between frames; when full, moves go first, buttons and keys last */
 #define RUI_FRAME_CHARS    128   /* committed codepoints per frame (raylib keeps 16) */
 #define RUI_FRAME_KEYS     32
 #define RUI_FRAME_CLICKS   8
@@ -104,7 +104,8 @@ enum { RUI_EV_MOVE, RUI_EV_BUTTON, RUI_EV_SCROLL, RUI_EV_KEY, RUI_EV_CHAR, RUI_E
 typedef struct {
     uint8_t type, button, down, repeat;
     int32_t mods;
-    float   x, y;
+    float   x, y;                 /* move: position; scroll: delta */
+    float   px, py;               /* pointer position when the event was pushed */
     uint32_t key_or_cp;
 } rui_event;
 
@@ -168,7 +169,7 @@ struct rui_ctx {
     uint32_t         glyph_lookup_used;
     rui_sprite *sprites;
     uint32_t    sprite_mask, sprite_used;
-    uint8_t    *atlas;            /* GA8 */
+    uint8_t    *atlas;            /* 8-bit coverage */
     uint32_t    atlas_size, atlas_gen;
     rui_shelf   shelves[256];
     int         shelf_count;
@@ -195,7 +196,9 @@ struct rui_ctx {
     /* input */
     rui_event  events[RUI_EVENT_QUEUE];
     uint32_t   event_count;
+    bool       input_left;        /* events kept for the next frame (trickled after a click) */
     float      mouse_x, mouse_y;
+    float      in_x, in_y;        /* latest pointer position pushed (events carry it, so evicted moves lose nothing) */
     bool       mouse_in;
     bool       mouse_down[3];
     bool       window_focused;

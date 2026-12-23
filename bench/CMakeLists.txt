@@ -1,1 +1,10 @@
-# benchmarks added later
+add_executable(bench_core bench_core.c)
+target_link_libraries(bench_core PRIVATE rayui_testsupport)
+rayui_warnings(bench_core)
+
+if(TARGET vcts_rayui_raylib AND UNIX AND NOT APPLE)
+  add_executable(bench_window bench_window.c)
+  target_link_libraries(bench_window PRIVATE rayui_testsupport vcts_rayui_raylib)
+  target_include_directories(bench_window PRIVATE ${raylib_SOURCE_DIR}/src)
+  rayui_warnings(bench_window)
+endif()

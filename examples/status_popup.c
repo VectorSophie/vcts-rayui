@@ -19,7 +19,7 @@
 
 /* ---- mock event source ---------------------------------------------------------------------------------------- */
 typedef enum { SEV_INFO, SEV_WARNING, SEV_CRITICAL } severity;
-typedef struct { time_t when; uint8_t sev, kind; char detail[96]; } event;
+typedef struct { time_t when; uint8_t sev, kind; char detail[128]; } event;
 
 static const char *kind_label[] = { "Watching", "File changed", "Sensitive file changed", "Canary exposed",
                                     "Forbidden tool call", "Permission escalation", "Quarantine" };
@@ -54,7 +54,7 @@ static void add_event(time_t when) {
     else if (e.sev == SEV_WARNING) e.kind = 2;
     else e.kind = 1;
     if (e.kind == 4) snprintf(e.detail, sizeof e.detail, "%s", tools[rnd() % 4]);
-    else if (e.kind == 3) snprintf(e.detail, sizeof e.detail, "canary sk-live-••••%04u in %s", rnd() % 10000, paths[rnd() % 10]);
+    else if (e.kind == 3) snprintf(e.detail, sizeof e.detail, "canary sk-live-••••%04u in %.64s", (unsigned)(rnd() % 10000), paths[rnd() % 10]);
     else snprintf(e.detail, sizeof e.detail, "%s", paths[rnd() % 10]);
     mtx_lock(&S.mu);
     if (S.count == EVENT_CAP) { S.head = (S.head + 1) % EVENT_CAP; S.count--; }

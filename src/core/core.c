@@ -47,7 +47,7 @@ rui_config rui_config_default(void) {
     c.state_slots = 2048;
     c.glyph_slots = 4096;
     c.atlas_min = 512;
-    c.atlas_max = 2048;
+    c.atlas_max = 1024;
     return c;
 }
 
@@ -207,22 +207,38 @@ float rui__anim(rui_ctx *ctx, float cur, float target) {
 }
 
 /* ---- input queue ---------------------------------------------------------------------------------------------- */
+/* eviction order when the queue is full: a pointer move is cheapest to lose (only the last position matters), then
+ * scrolls and typed text; buttons, keys and focus changes go last, so a click survives any flood */
+static int evict_rank(int type) {
+    switch (type) {
+    case RUI_EV_MOVE: return 0;
+    case RUI_EV_SCROLL: return 1;
+    case RUI_EV_CHAR: return 2;
+    default: return 3;
+    }
+}
+
 static rui_event *push_event(rui_ctx *ctx, int type) {
     if (ctx->event_count == RUI_EVENT_QUEUE) {
-        /* full: coalesce by dropping the oldest mouse move, which loses no click or key */
-        uint32_t k = 0;
-        while (k < ctx->event_count && ctx->events[k].type != RUI_EV_MOVE) k++;
-        if (k == ctx->event_count) return NULL;
-        memmove(&ctx->events[k], &ctx->events[k + 1], sizeof(rui_event) * (ctx->event_count - k - 1));
+        int want = evict_rank(type);
+        uint32_t victim = RUI_EVENT_QUEUE;
+        for (int rank = 0; rank <= want && victim == RUI_EVENT_QUEUE; rank++)
+            for (uint32_t k = 0; k < ctx->event_count; k++)
+                if (evict_rank(ctx->events[k].type) == rank) { victim = k; break; }
+        if (victim == RUI_EVENT_QUEUE) return NULL; /* only more important events queued: drop the new one */
+        memmove(&ctx->events[victim], &ctx->events[victim + 1], sizeof(rui_event) * (ctx->event_count - victim - 1));
         ctx->event_count--;
     }
     rui_event *e = &ctx->events[ctx->event_count++];
     memset(e, 0, sizeof *e);
     e->type = (uint8_t)type;
+    e->px = ctx->in_x;
+    e->py = ctx->in_y;
     return e;
 }
 
 void rui_input_mouse_move(rui_ctx *ctx, float x, float y) {
+    ctx->in_x = x; ctx->in_y = y;
     if (ctx->event_count && ctx->events[ctx->event_count - 1].type == RUI_EV_MOVE) { /* coalesce consecutive moves */
         ctx->events[ctx->event_count - 1].x = x; ctx->events[ctx->event_count - 1].y = y; return;
     }
@@ -236,6 +252,9 @@ void rui_input_mouse_button(rui_ctx *ctx, int button, bool down) {
 }
 void rui_input_mouse_leave(rui_ctx *ctx) { push_event(ctx, RUI_EV_LEAVE); }
 void rui_input_scroll(rui_ctx *ctx, float dx, float dy) {
+    if (ctx->event_count && ctx->events[ctx->event_count - 1].type == RUI_EV_SCROLL) { /* merge consecutive wheel notches */
+        ctx->events[ctx->event_count - 1].x += dx; ctx->events[ctx->event_count - 1].y += dy; return;
+    }
     rui_event *e = push_event(ctx, RUI_EV_SCROLL);
     if (e) { e->x = dx; e->y = dy; }
 }
@@ -309,8 +328,12 @@ static void resolve_input(rui_ctx *ctx) {
     ctx->dclicked = ctx->activated = ctx->pressed_frame = ctx->right_frame = 0;
     ctx->key_n = ctx->char_n = 0;
 
+    uint32_t consumed = ctx->event_count;
     for (uint32_t k = 0; k < ctx->event_count; k++) {
         rui_event *e = &ctx->events[k];
+        /* trickle: a click or activation ends this frame's input, so each one is seen by its own frame (widgets
+         * report "clicked" once per frame); the rest stays queued and the frame asks to run again */
+        if (k > 0 && (ctx->clicked_n || ctx->rclicked_n || ctx->activated)) { consumed = k; break; }
         switch (e->type) {
         case RUI_EV_MOVE:
             ctx->mouse_x = e->x; ctx->mouse_y = e->y; ctx->mouse_in = true;
@@ -329,6 +352,7 @@ static void resolve_input(rui_ctx *ctx) {
             if (!e->down) { ctx->active = 0; ctx->scroll_drag = 0; memset(ctx->mouse_down, 0, sizeof ctx->mouse_down); }
             break;
         case RUI_EV_BUTTON: {
+            ctx->mouse_x = e->px; ctx->mouse_y = e->py; ctx->mouse_in = true; /* where the pointer was when it clicked */
             ctx->mouse_down[e->button] = e->down;
             if (e->down) {
                 if (ctx->popup_n && !popup_contains(ctx, ctx->popup_n, ctx->mouse_x, ctx->mouse_y)) {
@@ -379,6 +403,7 @@ static void resolve_input(rui_ctx *ctx) {
             break;
         }
         case RUI_EV_SCROLL: {
+            ctx->mouse_x = e->px; ctx->mouse_y = e->py;
             const rui_hit *h = hit_at(ctx, ctx->mouse_x, ctx->mouse_y, RUI_BOX_SCROLL);
             if (h) {
                 rui_state *s = rui__state_peek(ctx, h->id);
@@ -406,7 +431,14 @@ static void resolve_input(rui_ctx *ctx) {
             break;
         }
     }
-    ctx->event_count = 0;
+    if (consumed < ctx->event_count) {
+        memmove(ctx->events, ctx->events + consumed, sizeof(rui_event) * (ctx->event_count - consumed));
+        ctx->event_count -= consumed;
+        ctx->input_left = true;
+    } else {
+        ctx->event_count = 0;
+        ctx->input_left = false;
+    }
 
     const rui_hit *h = ctx->mouse_in ? hit_at(ctx, ctx->mouse_x, ctx->mouse_y, RUI_BOX_HIT) : NULL;
     ctx->hovered = h ? h->id : 0;
@@ -548,7 +580,7 @@ void rui_begin_frame(rui_ctx *ctx, float width, float height, float scale, doubl
     ctx->sem_count[ctx->cur] = 0;
 
     resolve_input(ctx);
-    ctx->again = false;
+    ctx->again = ctx->input_left;
 
     /* root box: the window */
     rui_box root;
@@ -605,8 +637,9 @@ rui_frame_result rui_end_frame(rui_ctx *ctx) {
     ctx->presented_hash = h;
     ctx->invalidated = false;
 
-    if (ctx->again) ctx->again_streak++; else ctx->again_streak = 0;
-    r.again = ctx->again && ctx->again_streak <= 3; /* bounded: a layout that never settles must not spin */
+    if (ctx->again && !ctx->input_left) ctx->again_streak++; else ctx->again_streak = 0;
+    /* bounded: a layout that never settles must not spin; queued input always gets its frames */
+    r.again = ctx->input_left || (ctx->again && ctx->again_streak <= 3);
     r.wake_in = ctx->animating ? 1.0 / 60.0 : ctx->wake_in;
 
     rui_draw_list *dl = &ctx->dl;

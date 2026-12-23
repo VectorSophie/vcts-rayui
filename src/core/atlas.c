@@ -9,10 +9,8 @@ bool rui__glyph_bitmap(rui_ctx *ctx, int font, int glyph, float size_px, uint8_t
                        int *oy);
 
 static void atlas_clear(rui_ctx *ctx) {
-    memset(ctx->atlas, 0, (size_t)ctx->atlas_size * ctx->atlas_size * 2);
-    for (size_t i = 0; i < (size_t)ctx->atlas_size * ctx->atlas_size; i++) ctx->atlas[i * 2] = 255; /* luminance */
-    for (int y = 0; y < WHITE_BLOCK; y++)
-        for (int x = 0; x < WHITE_BLOCK; x++) ctx->atlas[((size_t)y * ctx->atlas_size + (size_t)x) * 2 + 1] = 255;
+    memset(ctx->atlas, 0, (size_t)ctx->atlas_size * ctx->atlas_size);
+    for (int y = 0; y < WHITE_BLOCK; y++) memset(ctx->atlas + (size_t)y * ctx->atlas_size, 255, WHITE_BLOCK);
     ctx->shelf_count = 0;
     ctx->shelf_bottom = WHITE_BLOCK + 1;
     memset(ctx->sprites, 0, sizeof(rui_sprite) * (ctx->sprite_mask + 1));
@@ -24,7 +22,7 @@ static void atlas_clear(rui_ctx *ctx) {
 
 bool rui__atlas_init(rui_ctx *ctx) {
     ctx->atlas_size = ctx->cfg.atlas_min;
-    ctx->atlas = rui__alloc(ctx, (size_t)ctx->atlas_size * ctx->atlas_size * 2);
+    ctx->atlas = rui__alloc(ctx, (size_t)ctx->atlas_size * ctx->atlas_size);
     ctx->sprites = rui__alloc(ctx, sizeof(rui_sprite) * ctx->cfg.glyph_slots);
     ctx->sprite_mask = ctx->cfg.glyph_slots - 1;
     ctx->raster_scratch_cap = 512 * 512;
@@ -51,12 +49,12 @@ void rui__atlas_frame_begin(rui_ctx *ctx) {
 static bool atlas_grow(rui_ctx *ctx) {
     uint32_t old = ctx->atlas_size, nsz = old * 2;
     if (nsz > ctx->cfg.atlas_max) return false;
-    uint8_t *n = ctx->cfg.alloc((size_t)nsz * nsz * 2, ctx->cfg.alloc_user);
+    uint8_t *n = ctx->cfg.alloc((size_t)nsz * nsz, ctx->cfg.alloc_user);
     if (!n) return false;
-    for (size_t i = 0; i < (size_t)nsz * nsz; i++) { n[i * 2] = 255; n[i * 2 + 1] = 0; }
-    for (uint32_t y = 0; y < old; y++) memcpy(n + (size_t)y * nsz * 2, ctx->atlas + (size_t)y * old * 2, (size_t)old * 2);
-    ctx->reserved += (size_t)nsz * nsz * 2;
-    ctx->reserved -= (size_t)old * old * 2;
+    memset(n, 0, (size_t)nsz * nsz);
+    for (uint32_t y = 0; y < old; y++) memcpy(n + (size_t)y * nsz, ctx->atlas + (size_t)y * old, old);
+    ctx->reserved += (size_t)nsz * nsz;
+    ctx->reserved -= (size_t)old * old;
     ctx->cfg.free(ctx->atlas, ctx->cfg.alloc_user);
     ctx->atlas = n;
     ctx->atlas_size = nsz;
@@ -103,9 +101,7 @@ static void mark_dirty(rui_ctx *ctx, uint32_t y0, uint32_t y1) {
 
 static void blit(rui_ctx *ctx, const uint8_t *cov, int w, int h, uint16_t x, uint16_t y) {
     for (int row = 0; row < h; row++) {
-        uint8_t *d = ctx->atlas + (((size_t)y + (size_t)row) * ctx->atlas_size + x) * 2;
-        const uint8_t *s = cov + (size_t)row * (size_t)w;
-        for (int col = 0; col < w; col++) d[col * 2 + 1] = s[col];
+        memcpy(ctx->atlas + ((size_t)y + (size_t)row) * ctx->atlas_size + x, cov + (size_t)row * (size_t)w, (size_t)w);
     }
     mark_dirty(ctx, y, (uint32_t)y + (uint32_t)h);
 }

@@ -470,6 +470,76 @@ static void test_golden(void) {
     rui_destroy(ctx);
 }
 
+/* allocator that fails after a budget: creation and font loading must fail cleanly, never crash or leak */
+static long g_budget;
+static void *fail_alloc(size_t n, void *u) { if (g_budget-- <= 0) return NULL; return count_alloc(n, u); }
+
+static void test_alloc_failure(void) {
+    int failures = 0, created = 0;
+    for (long b = 0; b < 40; b++) {
+        g_budget = b;
+        g_live_bytes = 0;
+        rui_config c = rui_config_default();
+        c.alloc = fail_alloc; c.free = count_free;
+        rui_ctx *ctx = rui_create(&c);
+        if (!ctx) { failures++; CHECKF(g_live_bytes == 0, "budget %ld leaked %zu", b, g_live_bytes); continue; }
+        created++;
+        /* font loading may fail for lack of memory too; frames must still work */
+        sample_fonts(ctx, NULL);
+        click_state s = { 0 };
+        for (int i = 0; i < 3; i++) frame(ctx, build_click, &s, 300, 200);
+        rui_destroy(ctx);
+        CHECKF(g_live_bytes == 0, "budget %ld leaked %zu after destroy", b, g_live_bytes);
+    }
+    CHECK(failures > 0 && created > 0);
+}
+
+static void test_input_flood(void) {
+    rui_ctx *ctx = make_ctx();
+    click_state s = { 0 };
+    settle(ctx, build_click, &s, 300, 200);
+    rui_rect r;
+    CHECK(rui_get_rect(ctx, rui_id_str(ctx, "Press"), &r));
+    /* 10,000 pointer moves and 5 clicks between two frames: moves are coalesced, clicks are kept */
+    for (int i = 0; i < 10000; i++) {
+        rui_input_mouse_move(ctx, (float)(i % 300), (float)(i % 200));
+        if (i % 2000 == 1999) {
+            rui_input_mouse_move(ctx, r.x + 3, r.y + 3);
+            rui_input_mouse_button(ctx, RUI_MOUSE_LEFT, true);
+            rui_input_mouse_button(ctx, RUI_MOUSE_LEFT, false);
+        }
+        if (i % 7 == 0) rui_input_char(ctx, 'x');
+    }
+    int frames = 0;
+    rui_frame_result fr;
+    do { fr = frame(ctx, build_click, &s, 300, 200); frames++; } while (fr.again && frames < 100);
+    CHECKF(s.clicks == 5, "clicks %d of 5", s.clicks);
+    CHECKF(frames >= 5 && frames < 100, "took %d frames", frames);
+    CHECK(!rui_input_pending(ctx));
+    rui_destroy(ctx);
+}
+
+static void test_theme_and_scale_churn(void) {
+    rui_ctx *ctx = make_ctx();
+    sample_state s;
+    sample_state_init(&s, 300);
+    rui_theme dark = *rui_get_theme(ctx), light = rui_theme_light();
+    for (int i = 0; i < RUI_F_COUNT; i++) light.font[i] = dark.font[i];
+    const float scales[] = { 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f };
+    for (int i = 0; i < 60; i++) {
+        rui_set_theme(ctx, i % 2 ? &light : &dark);
+        g_time += 0.016;
+        rui_begin_frame(ctx, 900, 600, scales[i % 7], g_time);
+        sample_ui(ctx, &s);
+        rui_frame_result r = rui_end_frame(ctx);
+        CHECK(r.changed);
+    }
+    rui_stats st = rui_get_stats(ctx);
+    CHECKF(st.atlas_size <= 1024, "atlas %u", st.atlas_size);
+    CHECK(st.quads_dropped == 0 && st.nodes_dropped == 0);
+    rui_destroy(ctx);
+}
+
 int main(void) {
     RUN(test_create_destroy);
     RUN(test_layout_row);
@@ -485,6 +555,9 @@ int main(void) {
     RUN(test_popup_menu);
     RUN(test_place_near);
     RUN(test_semantics);
+    RUN(test_alloc_failure);
+    RUN(test_input_flood);
+    RUN(test_theme_and_scale_churn);
     RUN(test_golden);
     printf("%d checks, %d failed\n", t_checks, t_failed);
     return t_failed ? 1 : 0;

@@ -5,23 +5,67 @@
 #include "raylib.h"
 #include "rlgl.h"
 
+#include <stdlib.h>
+
 static Texture2D g_tex;
 static uint32_t  g_gen, g_size;
 static bool      g_have;
+static bool      g_swizzle;     /* GL 3.3: sample the single-channel atlas as (1,1,1,coverage) */
+static uint8_t  *g_expand;      /* fallback without the shader: luminance-alpha staging copy */
+static size_t    g_expand_cap;
+
+/* GL 1.1 entry points, exported by libGL and opengl32 themselves: no loader needed for these two. A custom shader
+ * would also work but costs a compile on the first frame (measured +34 ms to first frame on Mesa llvmpipe). */
+#if defined(_WIN32)
+#define RUI_GLAPI __stdcall
+#else
+#define RUI_GLAPI
+#endif
+extern void RUI_GLAPI glBindTexture(unsigned int target, unsigned int texture);
+extern void RUI_GLAPI glTexParameteriv(unsigned int target, unsigned int pname, const int *params);
+#define RUI_GL_TEXTURE_2D 0x0DE1
+#define RUI_GL_TEXTURE_SWIZZLE_RGBA 0x8E46
+#define RUI_GL_ONE 1
+#define RUI_GL_RED 0x1903
 
 void rui__rl_reset(void) { g_have = false; g_gen = 0; g_size = 0; }
 
 void rui__rl_release(void) {
     if (g_have) UnloadTexture(g_tex);
+    free(g_expand);
+    g_expand = NULL;
+    g_expand_cap = 0;
     rui__rl_reset();
 }
 
+static const void *expand_rows(const uint8_t *src, uint32_t width, uint32_t rows) {
+    size_t need = (size_t)width * rows * 2;
+    if (need > g_expand_cap) {
+        uint8_t *n = realloc(g_expand, need);
+        if (!n) return NULL;
+        g_expand = n;
+        g_expand_cap = need;
+    }
+    for (size_t i = 0; i < (size_t)width * rows; i++) { g_expand[i * 2] = 255; g_expand[i * 2 + 1] = src[i]; }
+    return g_expand;
+}
+
 static void upload(const rui_draw_list *dl, rui_window_stats *st) {
+    g_swizzle = rlGetVersion() >= RL_OPENGL_33 && rlGetVersion() != RL_OPENGL_ES_20;
     if (!g_have || g_gen != dl->atlas_generation || g_size != dl->atlas_size) {
         if (g_have) UnloadTexture(g_tex);
-        Image img = { (void *)dl->atlas_pixels, (int)dl->atlas_size, (int)dl->atlas_size, 1, PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA };
+        const void *px = g_swizzle ? (const void *)dl->atlas_pixels : expand_rows(dl->atlas_pixels, dl->atlas_size, dl->atlas_size);
+        if (!px) { g_have = false; return; }
+        Image img = { (void *)px, (int)dl->atlas_size, (int)dl->atlas_size, 1,
+                      g_swizzle ? PIXELFORMAT_UNCOMPRESSED_GRAYSCALE : PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA };
         g_tex = LoadTextureFromImage(img);
         SetTextureFilter(g_tex, TEXTURE_FILTER_POINT); /* quads are pixel-aligned: sample texels exactly */
+        if (g_swizzle && g_tex.id) { /* raylib swizzles GRAYSCALE to (R,R,R,1); we want white with alpha = R */
+            const int sw[4] = { RUI_GL_ONE, RUI_GL_ONE, RUI_GL_ONE, RUI_GL_RED };
+            glBindTexture(RUI_GL_TEXTURE_2D, g_tex.id);
+            glTexParameteriv(RUI_GL_TEXTURE_2D, RUI_GL_TEXTURE_SWIZZLE_RGBA, sw);
+            glBindTexture(RUI_GL_TEXTURE_2D, 0);
+        }
         g_have = g_tex.id != 0;
         g_gen = dl->atlas_generation;
         g_size = dl->atlas_size;
@@ -29,8 +73,11 @@ static void upload(const rui_draw_list *dl, rui_window_stats *st) {
         return;
     }
     if (dl->dirty_y1 > dl->dirty_y0) {
-        Rectangle r = { 0, (float)dl->dirty_y0, (float)dl->atlas_size, (float)(dl->dirty_y1 - dl->dirty_y0) };
-        UpdateTextureRec(g_tex, r, dl->atlas_pixels + (size_t)dl->dirty_y0 * dl->atlas_size * 2);
+        uint32_t rows = dl->dirty_y1 - dl->dirty_y0;
+        Rectangle r = { 0, (float)dl->dirty_y0, (float)dl->atlas_size, (float)rows };
+        const uint8_t *src = dl->atlas_pixels + (size_t)dl->dirty_y0 * dl->atlas_size;
+        const void *px = g_swizzle ? (const void *)src : expand_rows(src, dl->atlas_size, rows);
+        if (px) UpdateTextureRec(g_tex, r, px);
         st->atlas_row_uploads += dl->dirty_y1 - dl->dirty_y0;
     }
 }
