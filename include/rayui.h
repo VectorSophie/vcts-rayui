@@ -366,7 +366,9 @@ void            rui_list_scroll_to(rui_ctx *ctx, const char *id_label, int index
 
 /* Popups and menus live on an overlay layer above the main tree. Open one with rui_popup_open; it closes on Escape,
  * on a click outside it, or with rui_popup_close. Placement keeps it inside the window, flipping above the anchor
- * when there is no room below. */
+ * when there is no room below. Popup names are window-wide (not scoped by rui_push_id), so a popup can be opened from
+ * inside a list row or another popup and begun anywhere. A popup opened from inside another popup's body stacks on
+ * top of it; opened elsewhere, it replaces the open ones. */
 void rui_popup_open(rui_ctx *ctx, const char *id_label, rui_rect anchor); /* anchor in logical units */
 void rui_popup_open_at_widget(rui_ctx *ctx, const char *id_label, rui_id widget);
 bool rui_popup_is_open(rui_ctx *ctx, const char *id_label);

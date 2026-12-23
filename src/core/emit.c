@@ -9,7 +9,12 @@ typedef struct { int32_t x0, y0, x1, y1; } irect;
 
 static uint32_t pack(rui_color c) { return (uint32_t)c.r | (uint32_t)c.g << 8 | (uint32_t)c.b << 16 | (uint32_t)c.a << 24; }
 
-static int32_t px(const rui_ctx *ctx, float v) { return (int32_t)lroundf(v * ctx->scale); }
+static int32_t px(const rui_ctx *ctx, float v) {
+    float p = v * ctx->scale;
+    if (!(p > -1e8f)) p = -1e8f; /* also catches NaN */
+    if (p > 1e8f) p = 1e8f;
+    return (int32_t)lroundf(p);
+}
 
 static irect node_rect(const rui_ctx *ctx, const rui_node *n) {
     irect r = { px(ctx, n->x), px(ctx, n->y), px(ctx, n->x + n->w), px(ctx, n->y + n->h) };
@@ -65,14 +70,24 @@ static void nine(rui_ctx *ctx, irect clip, irect r, const rui_sprite *s, int c, 
     if (center) quad(ctx, clip, r.x0 + cx, r.y0 + cy, r.x1 - cx, r.y1 - cy, sx + m, sy + m, sx + m + 1, sy + m + 1, color);
 }
 
+/* sprite size limits, matching atlas.c: larger radii are drawn with the largest sprite (corners stay round) */
+#define FILL_R_MAX  (RUI_SPRITE_MAX / 2 - 1)
+#define RING_R_MAX  (RUI_SPRITE_MAX / 2 - 2)
+#define RING_W_MAX  (RUI_SPRITE_MAX / 4)
+#define SHADOW_R_MAX 32
+#define SHADOW_B_MAX 48
+
 static void fill_rect(rui_ctx *ctx, irect clip, irect r, int radius, uint32_t color) {
     radius = RUI_MIN(radius, RUI_MIN(r.x1 - r.x0, r.y1 - r.y0) / 2);
+    radius = RUI_MIN(radius, FILL_R_MAX);
     if (radius <= 0) { solid(ctx, clip, r.x0, r.y0, r.x1, r.y1, color); return; }
     nine(ctx, clip, r, rui__fill_sprite(ctx, radius), radius, color, true);
 }
 
 static void stroke_rect(rui_ctx *ctx, irect clip, irect r, int radius, int bw, uint32_t color) {
     radius = RUI_MIN(radius, RUI_MIN(r.x1 - r.x0, r.y1 - r.y0) / 2);
+    radius = RUI_MIN(radius, RING_R_MAX);
+    bw = RUI_CLAMP(bw, 1, RING_W_MAX);
     if (radius <= 0) {
         solid(ctx, clip, r.x0, r.y0, r.x1, r.y0 + bw, color);
         solid(ctx, clip, r.x0, r.y1 - bw, r.x1, r.y1, color);
@@ -121,19 +136,21 @@ static void emit_text(rui_ctx *ctx, const rui_node *n, irect clip) {
     float top = (float)r.y0 + RUI_MAX(0.0f, ((float)(r.y1 - r.y0) - n->fit_h * ctx->scale) * 0.5f);
     float x0 = (float)r.x0 - n->scroll_x * ctx->scale;
 
-    if (n->caret >= 0 || n->sel_a != n->sel_b) { /* text field: selection, caret */
+    int32_t tl = (int32_t)n->text_len;
+    int32_t caret = RUI_MIN(n->caret, tl), sel_a = RUI_CLAMP(n->sel_a, 0, tl), sel_b = RUI_CLAMP(n->sel_b, 0, tl);
+    if (caret >= 0 || sel_a != sel_b) { /* text field: selection, caret */
         int32_t base = (int32_t)lroundf(top + (lh - (asc - desc)) * 0.5f);
         int32_t ly0 = base, ly1 = base + (int32_t)lroundf(asc - desc);
-        if (n->sel_a != n->sel_b) {
-            int a = RUI_MIN(n->sel_a, n->sel_b), b = RUI_MAX(n->sel_a, n->sel_b);
+        if (sel_a != sel_b) {
+            int a = RUI_MIN(sel_a, sel_b), b = RUI_MAX(sel_a, sel_b);
             float xa = x0 + rui__measure(ctx, font, size_px, n->text, (size_t)a);
             float xb = x0 + rui__measure(ctx, font, size_px, n->text, (size_t)b);
             rui_color sc = ctx->theme.color[RUI_C_ACCENT];
             sc.a = 90;
             solid(ctx, clip, (int32_t)lroundf(xa), ly0, (int32_t)lroundf(xb), ly1, pack(sc));
         }
-        if (n->caret >= 0) {
-            float xc = x0 + rui__measure(ctx, font, size_px, n->text, (size_t)n->caret);
+        if (caret >= 0) {
+            float xc = x0 + rui__measure(ctx, font, size_px, n->text, (size_t)caret);
             int32_t cx = (int32_t)lroundf(xc), cw = RUI_MAX(1, (int32_t)lroundf(ctx->scale));
             solid(ctx, clip, cx, ly0, cx + cw, ly1, pack(ctx->theme.color[RUI_C_TEXT]));
             ctx->caret_rect.x = (float)cx / ctx->scale; ctx->caret_rect.y = (float)ly0 / ctx->scale;
@@ -226,10 +243,10 @@ static void emit_node(rui_ctx *ctx, rui_node *n, irect clip) {
     if (iempty(vis) && !(n->flags & RUI_BOX_SHADOW)) return;
     int radius = px(ctx, n->radius);
     if (n->flags & RUI_BOX_SHADOW) {
-        int blur = RUI_MAX(2, px(ctx, 14.0f)), off = px(ctx, 4.0f);
+        int blur = RUI_CLAMP(px(ctx, 14.0f), 2, SHADOW_B_MAX), off = px(ctx, 4.0f);
+        int sr_r = RUI_CLAMP(radius, 0, SHADOW_R_MAX);
         irect sr = { r.x0 - blur, r.y0 - blur + off, r.x1 + blur, r.y1 + blur + off };
-        int c = radius + blur;
-        nine(ctx, clip, sr, rui__shadow_sprite(ctx, radius, blur), c, pack(ctx->theme.color[RUI_C_SHADOW]), true);
+        nine(ctx, clip, sr, rui__shadow_sprite(ctx, sr_r, blur), sr_r + blur, pack(ctx->theme.color[RUI_C_SHADOW]), true);
     }
     if (n->bg.a) fill_rect(ctx, clip, r, radius, pack(n->bg));
     if (n->border.a && n->border_w > 0) stroke_rect(ctx, clip, r, radius, RUI_MAX(1, px(ctx, n->border_w)), pack(n->border));
@@ -270,7 +287,9 @@ static void emit_pass(rui_ctx *ctx) {
             n->hidden = p->hidden;
             pclip = (irect){ p->clip[0], p->clip[1], p->clip[2], p->clip[3] };
         } else { n->layer = 0; n->hidden = 0; }
-        if (n->flags & RUI_BOX_FLOATING) { n->layer = n->float_layer ? n->float_layer : (uint8_t)(n->layer + 1); pclip = window; n->hidden = 0; }
+        if (n->flags & RUI_BOX_FLOATING) { /* popups have explicit layers; other overlays go above every popup */
+            n->layer = n->float_layer ? n->float_layer : (uint8_t)RUI_MAX(n->layer + 1, RUI_POPUP_STACK + 1);
+            pclip = window; n->hidden = 0; }
         if (n->layer > max_layer) max_layer = n->layer;
         irect cc = pclip;
         if (n->flags & RUI_BOX_CLIP) {
@@ -312,9 +331,11 @@ void rui__emit(rui_ctx *ctx) {
     rui__atlas_frame_begin(ctx);
     emit_pass(ctx);
     ctx->stats.layout_passes = 1;
-    if (ctx->atlas_full_this_emit) {
+    if (ctx->atlas_full_this_emit && ctx->last_atlas_reset + 1 < ctx->frame) {
         /* the atlas filled up mid-frame: clear it and emit again so every quad refers to the new contents */
         rui__atlas_reset(ctx);
+        ctx->last_atlas_reset = ctx->frame; /* at most every other frame: a frame that needs more than the whole
+                                               atlas would otherwise reset and re-upload it every frame */
         emit_pass(ctx);
         ctx->stats.layout_passes = 2;
         ctx->atlas_full_this_emit = false; /* a frame needing more than the whole atlas just misses some glyphs */

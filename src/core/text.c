@@ -40,7 +40,7 @@ uint32_t rui__utf8_decode(const char *str, size_t len, size_t *i) {
     size_t k = *i;
     unsigned c = s[k];
     if (c < 0x80) { *i = k + 1; return c; }
-    int n = c >= 0xF0 && c < 0xF5 ? 3 : c >= 0xE0 ? 2 : c >= 0xC2 && c < 0xE0 ? 1 : -1;
+    int n = c >= 0xF0 && c < 0xF5 ? 3 : c >= 0xE0 && c < 0xF0 ? 2 : c >= 0xC2 && c < 0xE0 ? 1 : -1;
     if (n < 0 || k + (size_t)n >= len) { *i = k + 1; return 0xFFFD; } /* bad lead byte or truncated sequence */
     uint32_t cp = c & (0x3Fu >> n);
     for (int j = 1; j <= n; j++) {

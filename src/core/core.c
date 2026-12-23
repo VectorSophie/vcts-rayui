@@ -128,7 +128,10 @@ uint32_t rui__hash(const void *data, size_t len, uint32_t seed) {
     return h ? h : 1;
 }
 
-static uint32_t id_seed(rui_ctx *ctx) { return ctx->id_depth ? ctx->id_stack[ctx->id_depth - 1] : 0x9e3779b9u; }
+static uint32_t id_seed(rui_ctx *ctx) {
+    /* pushes beyond the stack keep counting (so pops balance) but reuse the deepest stored scope */
+    return ctx->id_depth ? ctx->id_stack[RUI_MIN(ctx->id_depth, RUI_ID_STACK) - 1] : 0x9e3779b9u;
+}
 
 rui_id rui_id_str(rui_ctx *ctx, const char *s) { return rui__hash(s, strlen(s), id_seed(ctx)); }
 rui_id rui_id_int(rui_ctx *ctx, int64_t n) { return rui__hash(&n, sizeof n, id_seed(ctx) ^ 0x5bd1e995u); }
@@ -214,6 +217,7 @@ static int evict_rank(int type) {
     case RUI_EV_MOVE: return 0;
     case RUI_EV_SCROLL: return 1;
     case RUI_EV_CHAR: return 2;
+    case RUI_EV_BUTTON: return 4; /* a lost press or release would leave a widget held */
     default: return 3;
     }
 }
@@ -329,11 +333,12 @@ static void resolve_input(rui_ctx *ctx) {
     ctx->key_n = ctx->char_n = 0;
 
     uint32_t consumed = ctx->event_count;
+    bool dismissed = false;
     for (uint32_t k = 0; k < ctx->event_count; k++) {
         rui_event *e = &ctx->events[k];
         /* trickle: a click or activation ends this frame's input, so each one is seen by its own frame (widgets
          * report "clicked" once per frame); the rest stays queued and the frame asks to run again */
-        if (k > 0 && (ctx->clicked_n || ctx->rclicked_n || ctx->activated)) { consumed = k; break; }
+        if (k > 0 && (ctx->clicked_n || ctx->rclicked_n || ctx->activated || dismissed)) { consumed = k; break; }
         switch (e->type) {
         case RUI_EV_MOVE:
             ctx->mouse_x = e->x; ctx->mouse_y = e->y; ctx->mouse_in = true;
@@ -359,6 +364,7 @@ static void resolve_input(rui_ctx *ctx) {
                     /* click outside the top popup closes popups until one contains it; the click is consumed */
                     while (ctx->popup_n && !popup_contains(ctx, ctx->popup_n, ctx->mouse_x, ctx->mouse_y)) ctx->popup_n--;
                     ctx->again = true;
+                    dismissed = true; /* the rest waits for a frame whose hit list no longer has the popup */
                     break;
                 }
                 if (e->button == RUI_MOUSE_LEFT) {
@@ -476,15 +482,23 @@ rui_id rui_focused(const rui_ctx *ctx) { return ctx->focused; }
 void   rui_set_focus(rui_ctx *ctx, rui_id id) { ctx->focus_request = id; if (!id) ctx->focused = 0; }
 
 /* ---- nodes ---------------------------------------------------------------------------------------------------- */
+/* The box most recently opened, or NULL when it was dropped (node limit, or nesting deeper than the stack). */
 rui_node *rui__current_parent(rui_ctx *ctx) {
-    int32_t p = ctx->parent_depth > 0 ? ctx->parent_stack[RUI_MIN(ctx->parent_depth, RUI_PARENT_STACK) - 1] : -1;
+    if (ctx->parent_depth <= 0 || ctx->parent_depth > RUI_PARENT_STACK) return NULL;
+    int32_t p = ctx->parent_stack[ctx->parent_depth - 1];
     return p >= 0 ? &ctx->nodes[p] : NULL;
 }
 
+/* Parent for new nodes: the innermost box that exists (dropped boxes are skipped, so their children attach above). */
+static int32_t live_parent(rui_ctx *ctx) {
+    for (int d = RUI_MIN(ctx->parent_depth, RUI_PARENT_STACK); d > 0; d--)
+        if (ctx->parent_stack[d - 1] >= 0) return ctx->parent_stack[d - 1];
+    return ctx->node_count > 0 ? 0 : -1;
+}
+
 rui_node *rui__node_push(rui_ctx *ctx, int kind, rui_id id) {
-    if (ctx->node_count >= ctx->cfg.max_nodes || ctx->parent_depth > RUI_PARENT_STACK) { ctx->nodes_dropped++; return NULL; }
-    int32_t parent = ctx->parent_depth > 0 ? ctx->parent_stack[ctx->parent_depth - 1] : -1;
-    if (parent < 0 && ctx->node_count > 0) parent = 0; /* everything hangs off the root */
+    if (ctx->node_count >= ctx->cfg.max_nodes || ctx->parent_depth >= RUI_PARENT_STACK) { ctx->nodes_dropped++; return NULL; }
+    int32_t parent = live_parent(ctx);
     int32_t idx = (int32_t)ctx->node_count++;
     rui_node *n = &ctx->nodes[idx];
     memset(n, 0, sizeof *n);
@@ -505,7 +519,11 @@ static int32_t node_index(rui_ctx *ctx, rui_node *n) { return (int32_t)(n - ctx-
 
 void rui_box_begin(rui_ctx *ctx, rui_id id, const rui_box *b) {
     rui_node *n = rui__node_push(ctx, RUI_NODE_BOX, id);
-    if (!n) { ctx->parent_depth++; return; } /* keep begin/end balanced; children attach to the grandparent */
+    if (!n) { /* keep begin/end balanced; children attach to the nearest live ancestor */
+        if (ctx->parent_depth < RUI_PARENT_STACK) ctx->parent_stack[ctx->parent_depth] = -1;
+        ctx->parent_depth++;
+        return;
+    }
     rui_box def;
     if (!b) { memset(&def, 0, sizeof def); b = &def; }
     n->sw = b->w; n->sh = b->h;
@@ -564,9 +582,10 @@ void rui_begin_frame(rui_ctx *ctx, float width, float height, float scale, doubl
     if (ctx->dt < 0) ctx->dt = 0;
     if (ctx->dt > 1) ctx->dt = 1;
     ctx->time = time;
-    ctx->width = RUI_MAX(width, 1.0f);
-    ctx->height = RUI_MAX(height, 1.0f);
-    ctx->scale = scale > 0 ? scale : 1;
+    /* sane ranges keep pixel math inside int32 and reject NaN (comparisons with NaN are false) */
+    ctx->width = width >= 1.0f && width <= 16384.0f ? width : (width > 16384.0f ? 16384.0f : 1.0f);
+    ctx->height = height >= 1.0f && height <= 16384.0f ? height : (height > 16384.0f ? 16384.0f : 1.0f);
+    ctx->scale = scale >= 0.25f && scale <= 8.0f ? scale : (scale > 8.0f ? 8.0f : 1.0f);
     ctx->animating = false;
     ctx->wake_in = -1;
     ctx->node_count = 0;
@@ -574,6 +593,7 @@ void rui_begin_frame(rui_ctx *ctx, float width, float height, float scale, doubl
     ctx->parent_depth = 0;
     ctx->id_depth = 0;
     ctx->popup_layer = 0;
+    ctx->popup_save_n = 0;
     ctx->list_depth = 0;
     ctx->caret_valid = false;
     ctx->cursor = RUI_CURSOR_DEFAULT;

@@ -177,6 +177,7 @@ struct rui_ctx {
     uint32_t    dirty_y0, dirty_y1;
     bool        atlas_full_this_emit;
     uint32_t    atlas_resets;
+    uint32_t    last_atlas_reset; /* frame of the last mid-emit reset */
     uint32_t    rasterized;
     uint8_t    *raster_scratch;   /* single-channel scratch for rasterization */
     size_t      raster_scratch_cap;
@@ -221,6 +222,7 @@ struct rui_ctx {
     struct { rui_id id; rui_rect anchor; uint32_t opened_frame; } popups[RUI_POPUP_STACK];
     int        popup_n;
     int        popup_layer;       /* during build: depth of popup being built */
+    int        popup_save[RUI_POPUP_STACK], popup_save_n;
     rui_list_frame lists[4];
     int        list_depth;
     bool       popup_close_request;

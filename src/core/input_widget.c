@@ -189,16 +189,18 @@ bool rui_text_input(rui_ctx *ctx, const char *id_label, char *buf, size_t cap, c
     ts.w = rui_grow(1);
     ts.overflow = RUI_TEXT_CLIP;
     ts.color = empty ? c[RUI_C_TEXT_FAINT] : c[RUI_C_TEXT];
+    uint32_t before = ctx->node_count;
     rui_text(ctx, empty ? (opts->placeholder ? opts->placeholder : "") : shown, &ts);
-    rui_node *tn = &ctx->nodes[ctx->node_count - 1];
-    if (ctx->node_count && tn->kind == RUI_NODE_TEXT) {
+    rui_node *tn = ctx->node_count > before ? &ctx->nodes[ctx->node_count - 1] : NULL; /* NULL: dropped at the node limit */
+    if (tn && tn->kind == RUI_NODE_TEXT) {
+        if (tn->text_len == 0) { sc = sa = 0; } /* the arena could not hold the text: no offsets into it */
         tn->role = RUI_ROLE_NONE;
         tn->scroll_x = empty ? 0 : scroll_x;
         tn->caret = focused ? (empty ? 0 : sc) : -1;
         tn->sel_a = focused && !empty ? sa : 0;
         tn->sel_b = focused && !empty ? sc : 0;
         if (empty && focused) { tn->sel_a = tn->sel_b = 0; }
-        if (empty) tn->text_len = (uint32_t)strlen(tn->text), tn->caret = focused ? 0 : -1;
+        if (empty) tn->caret = focused ? 0 : -1;
         (void)shown_len;
     }
     rui_box_end(ctx);

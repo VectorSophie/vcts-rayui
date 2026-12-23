@@ -425,7 +425,7 @@ void rui_list_begin(rui_ctx *ctx, const char *id_label, const rui_list_opts *opt
 rui_interaction rui_list_row_begin(rui_ctx *ctx, int index) {
     rui_interaction in;
     memset(&in, 0, sizeof in);
-    if (ctx->list_depth <= 0 || ctx->list_depth > 4) return in;
+    if (ctx->list_depth <= 0 || ctx->list_depth > 4) { rui_box_begin(ctx, 0, NULL); return in; } /* keeps row_end balanced */
     rui_list_frame *L = &ctx->lists[ctx->list_depth - 1];
     rui_id id = rui_id_int(ctx, index);
     rui_state *st = rui__state(ctx, id);
@@ -467,13 +467,20 @@ void rui_list_end(rui_ctx *ctx) {
 }
 
 /* ---- popups and menus ----------------------------------------------------------------------------------------- */
+/* Popups are window-level: their names resolve at the root scope, so a popup opened inside a list row or another
+ * popup's body is the same popup that rui_popup_begin names elsewhere. */
+static rui_id popup_id(const char *label) {
+    if (!label) label = "";
+    return rui__hash(label, strlen(label), 0x9e3779b9u ^ 0x50505050u);
+}
+
 static int popup_index(rui_ctx *ctx, rui_id id) {
     for (int i = 0; i < ctx->popup_n; i++) if (ctx->popups[i].id == id) return i;
     return -1;
 }
 
 void rui_popup_open(rui_ctx *ctx, const char *id_label, rui_rect anchor) {
-    rui_id id = rui__label_id(ctx, id_label, NULL, NULL);
+    rui_id id = popup_id(id_label);
     int at = popup_index(ctx, id);
     if (at >= 0) { ctx->popups[at].anchor = anchor; return; }
     int depth = RUI_MIN(ctx->popup_layer, ctx->popup_n); /* opening from inside popup k keeps popups 1..k */
@@ -492,11 +499,11 @@ void rui_popup_open_at_widget(rui_ctx *ctx, const char *id_label, rui_id widget)
 }
 
 bool rui_popup_is_open(rui_ctx *ctx, const char *id_label) {
-    return popup_index(ctx, rui__label_id(ctx, id_label, NULL, NULL)) >= 0;
+    return popup_index(ctx, popup_id(id_label)) >= 0;
 }
 
 bool rui_popup_begin(rui_ctx *ctx, const char *id_label, rui_size w) {
-    rui_id id = rui__label_id(ctx, id_label, NULL, NULL);
+    rui_id id = popup_id(id_label);
     int at = popup_index(ctx, id);
     if (at < 0) return false;
     rui_box b;
@@ -518,6 +525,8 @@ bool rui_popup_begin(rui_ctx *ctx, const char *id_label, rui_size w) {
         n->float_layer = (uint8_t)(at + 1);
         n->role = RUI_ROLE_MENU; n->label = "";
     }
+    if (ctx->popup_save_n < RUI_POPUP_STACK) ctx->popup_save[ctx->popup_save_n] = ctx->popup_layer;
+    ctx->popup_save_n++;
     ctx->popup_layer = at + 1;
     rui_push_id(ctx, id);
     return true;
@@ -526,7 +535,8 @@ bool rui_popup_begin(rui_ctx *ctx, const char *id_label, rui_size w) {
 void rui_popup_end(rui_ctx *ctx) {
     rui_pop_id(ctx);
     rui_box_end(ctx);
-    ctx->popup_layer = 0;
+    if (ctx->popup_save_n > 0) ctx->popup_save_n--;
+    ctx->popup_layer = ctx->popup_save_n < RUI_POPUP_STACK ? ctx->popup_save[ctx->popup_save_n] : 0; /* the enclosing popup, if any */
 }
 
 void rui_popup_close(rui_ctx *ctx) {
