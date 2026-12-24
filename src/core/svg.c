@@ -351,7 +351,9 @@ int rui_icon_svg(rui_ctx *ctx, const char *svg, float stroke_width) {
         if (s.overflow) break;
         p = end + 1;
     }
-    if (s.overflow || ic->sub_count == 0) { /* roll back */
+    uint32_t drawable = 0; /* a lone moveto draws nothing; "M12 18h.01" (a dot) has two points and does */
+    for (int k = 0; k < ic->sub_count; k++) if (ctx->icon_subs[ic->first_sub + (uint32_t)k].count >= 2) drawable++;
+    if (s.overflow || drawable == 0) { /* roll back */
         ctx->icon_pt_used = (uint32_t)pt_mark;
         ctx->icon_sub_used = (uint32_t)sub_mark;
         return -1;

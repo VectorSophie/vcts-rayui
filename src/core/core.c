@@ -548,6 +548,8 @@ void rui_box_begin(rui_ctx *ctx, rui_id id, const rui_box *b) {
     n->pad[0] = b->pad_t; n->pad[1] = b->pad_r; n->pad[2] = b->pad_b; n->pad[3] = b->pad_l;
     n->bg = b->bg; n->border = b->border; n->border_w = b->border_w; n->radius = b->radius;
     n->shadow = b->shadow; n->shadow_blur = b->shadow_blur; n->shadow_y = b->shadow_y;
+    n->border_sides = b->border_sides;
+    if (id && (b->flags & RUI_BOX_HIT)) ctx->last_item = id;
     if ((b->flags & RUI_BOX_SHADOW) && !n->shadow.a) { /* theme default */
         n->shadow = ctx->theme.color[RUI_C_SHADOW]; n->shadow_blur = 14; n->shadow_y = 4;
     }
@@ -626,8 +628,13 @@ void rui_begin_frame(rui_ctx *ctx, float width, float height, float scale, doubl
     ctx->hit_count[ctx->cur] = 0;
     ctx->sem_count[ctx->cur] = 0;
 
+    ctx->prev_mouse_x = ctx->mouse_x; ctx->prev_mouse_y = ctx->mouse_y;
+    ctx->held_before = ctx->active;
     resolve_input(ctx);
     ctx->again = ctx->input_left;
+    if (ctx->hovered != ctx->hover_id) { ctx->hover_id = ctx->hovered; ctx->hover_since = time; }
+    ctx->last_item = 0;
+    ctx->in_table = false;
 
     /* root box: the window */
     rui_box root;
@@ -780,3 +787,21 @@ void rui_textf(rui_ctx *ctx, const rui_text_style *style, const char *fmt, ...) 
     va_end(ap);
     rui_text(ctx, big, style);
 }
+
+/* ---- input state for custom widgets --------------------------------------------------------------------------- */
+void rui_mouse_pos(const rui_ctx *ctx, float *x, float *y) { if (x) *x = ctx->mouse_x; if (y) *y = ctx->mouse_y; }
+bool rui_mouse_down(const rui_ctx *ctx, int button) { return button >= 0 && button < 3 && ctx->mouse_down[button]; }
+bool rui_drag_delta(const rui_ctx *ctx, rui_id id, float *dx, float *dy) {
+    if (!id || ctx->active != id || ctx->held_before != id) return false; /* the press frame moves to the press point */
+    if (dx) *dx = ctx->mouse_x - ctx->prev_mouse_x;
+    if (dy) *dy = ctx->mouse_y - ctx->prev_mouse_y;
+    return true;
+}
+bool rui_key_pressed(rui_ctx *ctx, rui_key key, int *mods) { return rui__key_pressed(ctx, key, mods); }
+rui_id rui_hovered(const rui_ctx *ctx) { return ctx->hovered; }
+void rui_frame_size(const rui_ctx *ctx, float *w, float *h, float *s) {
+    if (w) *w = ctx->width;
+    if (h) *h = ctx->height;
+    if (s) *s = ctx->scale;
+}
+void rui_set_cursor(rui_ctx *ctx, rui_cursor c) { ctx->cursor = (uint8_t)c; }

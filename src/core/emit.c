@@ -107,6 +107,13 @@ static void fill_rect(rui_ctx *ctx, irect clip, irect r, int radius, uint32_t co
     nine(ctx, clip, r, rui__fill_sprite(ctx, radius), radius, color, true);
 }
 
+static void stroke_sides(rui_ctx *ctx, irect clip, irect r, int bw, uint32_t color, unsigned sides) {
+    if (sides & RUI_SIDE_TOP) solid(ctx, clip, r.x0, r.y0, r.x1, r.y0 + bw, color);
+    if (sides & RUI_SIDE_BOTTOM) solid(ctx, clip, r.x0, r.y1 - bw, r.x1, r.y1, color);
+    if (sides & RUI_SIDE_LEFT) solid(ctx, clip, r.x0, r.y0, r.x0 + bw, r.y1, color);
+    if (sides & RUI_SIDE_RIGHT) solid(ctx, clip, r.x1 - bw, r.y0, r.x1, r.y1, color);
+}
+
 static void stroke_rect(rui_ctx *ctx, irect clip, irect r, int radius, int bw, uint32_t color) {
     radius = RUI_MIN(radius, RUI_MIN(r.x1 - r.x0, r.y1 - r.y0) / 2);
     radius = RUI_MIN(radius, RING_R_MAX);
@@ -161,7 +168,24 @@ static void emit_text(rui_ctx *ctx, const rui_node *n, irect clip) {
 
     int32_t tl = (int32_t)n->text_len;
     int32_t caret = RUI_MIN(n->caret, tl), sel_a = RUI_CLAMP(n->sel_a, 0, tl), sel_b = RUI_CLAMP(n->sel_b, 0, tl);
-    if (caret >= 0 || sel_a != sel_b) { /* text field: selection, caret */
+    if (n->overflow == RUI_TEXT_WRAP && caret < 0 && sel_a != sel_b) { /* selectable wrapped text */
+        int a = RUI_MIN(sel_a, sel_b), b = RUI_MAX(sel_a, sel_b);
+        size_t at = 0, next = 0;
+        rui_color sc = rui_get_style(ctx, RUI_STYLE_INPUT)->accent.bg;
+        for (int line = 0; at < n->text_len && line < 10000; line++) {
+            size_t end = rui__wrap_line(ctx, font, n->font_size, n->text, n->text_len, at, RUI_MAX(n->w, n->font_size), &next);
+            int lo = RUI_MAX(a, (int)at), hi = RUI_MIN(b, (int)(next > end ? next : end));
+            if (hi > lo) {
+                float xa = x0 + rui__measure(ctx, font, size_px, n->text + at, (size_t)lo - at);
+                float xb = x0 + rui__measure(ctx, font, size_px, n->text + at, (size_t)RUI_MIN(hi, (int)end) - at);
+                if (hi > (int)end) xb += size_px * 0.3f; /* the selected break */
+                int32_t y0 = (int32_t)lroundf(top + lh * (float)line), y1 = (int32_t)lroundf(top + lh * (float)(line + 1));
+                solid(ctx, clip, (int32_t)lroundf(xa), y0, (int32_t)lroundf(xb), y1, pack(sc));
+            }
+            if (next <= at) break;
+            at = next;
+        }
+    } else if (caret >= 0 || sel_a != sel_b) { /* text field: selection, caret */
         int32_t base = (int32_t)lroundf(top + (lh - (asc - desc)) * 0.5f);
         int32_t ly0 = base, ly1 = base + (int32_t)lroundf(asc - desc);
         if (sel_a != sel_b) {
@@ -273,7 +297,11 @@ static void emit_node(rui_ctx *ctx, rui_node *n, irect clip) {
         nine(ctx, clip, sr, rui__shadow_sprite(ctx, sr_r, blur), sr_r + blur, pack(n->shadow), true);
     }
     if (n->bg.a) fill_rect(ctx, clip, r, radius, pack(n->bg));
-    if (n->border.a && n->border_w > 0) stroke_rect(ctx, clip, r, radius, RUI_MAX(1, px(ctx, n->border_w)), pack(n->border));
+    if (n->border.a && n->border_w > 0) {
+        int bw = RUI_MAX(1, px(ctx, n->border_w));
+        if (n->border_sides && n->border_sides != 15) stroke_sides(ctx, clip, r, bw, pack(n->border), n->border_sides);
+        else stroke_rect(ctx, clip, r, radius, bw, pack(n->border));
+    }
     if (n->kind == RUI_NODE_TEXT && n->text_len + (n->caret >= 0 ? 1u : 0u) > 0) {
         irect tc = n->caret >= 0 ? clip : clip; /* text draws within the inherited clip */
         emit_text(ctx, n, tc);

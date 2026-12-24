@@ -61,6 +61,7 @@ typedef struct {
     float     border_w, radius;
     rui_color shadow;
     float     shadow_blur, shadow_y;
+    uint8_t   border_sides;
     /* text */
     const char *text;
     uint32_t  text_len;
@@ -240,6 +241,17 @@ struct rui_ctx {
     bool       input_left;        /* events kept for the next frame (trickled after a click) */
     float      mouse_x, mouse_y;
     float      in_x, in_y;        /* latest pointer position pushed (events carry it, so evicted moves lose nothing) */
+    float      prev_mouse_x, prev_mouse_y; /* at the previous frame, for drag deltas */
+    rui_id     held_before;       /* the widget held when the frame started: drags count from the next frame */
+    rui_id     last_item;         /* last box with an id and RUI_BOX_HIT (tooltips) */
+    rui_id     hover_id;          /* hovered widget and since when, for tooltip delays */
+    double     hover_since;
+    /* tables */
+    struct { rui_id id; float w[16]; uint16_t fixed_mask; } table_store[16];
+    int        table_store_n;
+    struct { rui_id id; int ncols, col, count; float row_h; int *selected; const rui_column *cols; const rui_style *row_style;
+             rui_size colw[16]; bool open_cell; int first, last; } table;
+    bool       in_table;
     bool       mouse_in;
     bool       mouse_down[3];
     bool       window_focused;

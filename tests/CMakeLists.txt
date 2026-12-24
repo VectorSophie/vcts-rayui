@@ -33,3 +33,8 @@ target_link_libraries(test_regress PRIVATE rayui_testsupport)
 target_include_directories(test_regress PRIVATE ${CMAKE_SOURCE_DIR}/src/core)
 rayui_warnings(test_regress)
 add_test(NAME regressions COMMAND test_regress WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+
+add_executable(test_compose test_compose.c)
+target_link_libraries(test_compose PRIVATE rayui_testsupport)
+rayui_warnings(test_compose)
+add_test(NAME compose COMMAND test_compose WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})

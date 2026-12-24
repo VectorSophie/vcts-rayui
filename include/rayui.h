@@ -300,6 +300,7 @@ static inline rui_size rui_grow(float w)    { rui_size s = { RUI_SIZE_GROW, w > 
 static inline rui_size rui_pct(float p)     { rui_size s = { RUI_SIZE_PCT, p, 0, 0 }; return s; }
 
 typedef enum { RUI_COL = 0, RUI_ROW = 1 } rui_dir;
+enum { RUI_SIDE_TOP = 1, RUI_SIDE_RIGHT = 2, RUI_SIDE_BOTTOM = 4, RUI_SIDE_LEFT = 8 };
 typedef enum { RUI_ALIGN_START = 0, RUI_ALIGN_CENTER, RUI_ALIGN_END } rui_align;
 
 enum {
@@ -319,6 +320,7 @@ typedef struct {
     float     gap;
     float     pad_t, pad_r, pad_b, pad_l;
     rui_color bg, border;   /* alpha 0 means none */
+    uint8_t   border_sides; /* RUI_SIDE_* mask; 0 means all four (square corners only for partial borders) */
     float     border_w;     /* logical; at least one pixel when set */
     float     radius;
     uint32_t  flags;
@@ -491,8 +493,69 @@ bool rui_menu_item(rui_ctx *ctx, const char *label, const char *shortcut); /* in
 bool rui_menu_check(rui_ctx *ctx, const char *label, bool *value);
 
 /* Pointer shape the interface wants (the backend applies it). */
-typedef enum { RUI_CURSOR_DEFAULT, RUI_CURSOR_TEXT } rui_cursor;
+typedef enum { RUI_CURSOR_DEFAULT, RUI_CURSOR_TEXT, RUI_CURSOR_POINTER, RUI_CURSOR_RESIZE_H, RUI_CURSOR_RESIZE_V } rui_cursor;
 rui_cursor rui_cursor_hint(const rui_ctx *ctx);
+void       rui_set_cursor(rui_ctx *ctx, rui_cursor cursor); /* for this frame (custom widgets) */
+
+/* Input state for custom widgets. Positions in logical units. */
+void   rui_mouse_pos(const rui_ctx *ctx, float *x, float *y);
+bool   rui_mouse_down(const rui_ctx *ctx, int button);
+/* While `id` is held (pressed on it, button still down): pointer movement since the previous frame. */
+bool   rui_drag_delta(const rui_ctx *ctx, rui_id id, float *dx, float *dy);
+/* A key press this frame, consumed so widgets after it do not see it. */
+bool   rui_key_pressed(rui_ctx *ctx, rui_key key, int *mods);
+rui_id rui_hovered(const rui_ctx *ctx);
+/* The frame's logical size and scale, e.g. for a narrow layout. */
+void   rui_frame_size(const rui_ctx *ctx, float *width, float *height, float *scale);
+
+/* Links: text that acts like a button (breadcrumbs, links to detail pages). True when activated. */
+bool rui_link(rui_ctx *ctx, const char *label);
+
+/* Tooltip for the widget built just before (the last box with an id and RUI_BOX_HIT): shown after the pointer has
+ * rested on it for `delay` seconds (0: 0.5 s), near the pointer, above everything else. */
+void rui_tooltip(rui_ctx *ctx, const char *text);
+void rui_tooltip_ex(rui_ctx *ctx, const char *text, float delay);
+
+/* Disclosure: a clickable summary row; returns true when open, then build the content and call rui_details_end
+ * (only when it returned true). `open` is application-owned. */
+bool rui_details_begin(rui_ctx *ctx, const char *label, bool *open);
+void rui_details_end(rui_ctx *ctx);
+
+/* Read-only text that can be selected with the pointer and copied (Ctrl+C, or Ctrl+A then Ctrl+C when focused). */
+void rui_text_selectable(rui_ctx *ctx, const char *id_label, const char *utf8, const rui_text_style *style);
+
+/* Tables. Columns size like boxes (fixed, grow or percent; fit is treated as grow); resizable columns become fixed
+ * when dragged and keep their width per table. With row_height > 0 rows are virtualized (only visible rows are
+ * built: use first/last); with 0 every row is built at its content height. Cells: call rui_table_cell before each
+ * cell's content. */
+typedef struct {
+    const char *title;
+    rui_size    w;
+    uint8_t     align;     /* rui_align of header text; content alignment is the cell's own */
+    bool        sortable;
+    bool        resizable;
+    float       min_w;
+    const char *tooltip;
+} rui_column;
+
+typedef struct {
+    const rui_column *cols;
+    int         ncols;     /* up to 16 */
+    int         count;
+    float       row_height;
+    int        *selected;  /* optional, -1 none; arrow keys move it when the table has focus */
+    int        *sort_col;  /* optional: header clicks set it (-1 none) and toggle *sort_desc */
+    bool       *sort_desc;
+    rui_size    w, h;      /* default: grow width, fit height (fixed or grow height scrolls) */
+    bool        no_header;
+    const rui_style *header_style, *row_style;
+} rui_table_opts;
+
+bool            rui_table_begin(rui_ctx *ctx, const char *id_label, const rui_table_opts *opts, int *first, int *last);
+rui_interaction rui_table_row_begin(rui_ctx *ctx, int index);
+void            rui_table_cell(rui_ctx *ctx);
+void            rui_table_row_end(rui_ctx *ctx);
+void            rui_table_end(rui_ctx *ctx);
 
 /* Keyboard focus. Tab and Shift+Tab move between focusable widgets in build order. */
 rui_id rui_focused(const rui_ctx *ctx);
