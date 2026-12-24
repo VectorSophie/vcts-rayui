@@ -1,0 +1,16 @@
+[package]
+name = "vcts-rayui"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.70"
+license = "MIT"
+description = "Safe Rust wrapper over vcts-rayui: immediate-mode UI with a raylib window backend and a native tray"
+publish = false
+
+[features]
+default = ["window", "tray"]
+window = ["vcts-rayui-sys/window"]
+tray = ["vcts-rayui-sys/tray"]
+
+[dependencies]
+vcts-rayui-sys = { path = "../vcts-rayui-sys", default-features = false }

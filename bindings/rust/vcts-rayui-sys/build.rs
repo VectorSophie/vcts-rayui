@@ -16,6 +16,13 @@ fn main() {
         .define("RAYUI_TESTS", "OFF")
         .define("RAYUI_FETCH_FONTS", "OFF")
         .profile("Release");
+    // offline builds: point the pinned dependencies at local checkouts of the same tags
+    for (var, def) in [("RAYUI_HARFBUZZ_DIR", "FETCHCONTENT_SOURCE_DIR_HARFBUZZ"), ("RAYUI_RAYLIB_DIR", "FETCHCONTENT_SOURCE_DIR_RAYLIB")] {
+        println!("cargo:rerun-if-env-changed={var}");
+        if let Some(dir) = env::var_os(var) {
+            cfg.define(def, dir);
+        }
+    }
     // build the libraries without an install step (the C project has no install rules)
     cfg.build_target(if window {
         "vcts_rayui_raylib"
@@ -68,6 +75,7 @@ fn main() {
             if tray {
                 println!("cargo:rustc-link-lib=dbus-1");
             }
+            println!("cargo:rustc-link-lib=pthread"); // HarfBuzz mutexes
             println!("cargo:rustc-link-lib=m");
         }
         "macos" if window => {

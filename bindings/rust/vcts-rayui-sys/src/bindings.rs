@@ -6,24 +6,33 @@ pub type rui_id = u32;
 pub type rui_font = i32;
 pub type rui_color_token = ::core::ffi::c_uint;
 pub type rui_font_role = ::core::ffi::c_uint;
+pub type rui_style_id = ::core::ffi::c_uint;
 pub type rui_key = ::core::ffi::c_uint;
 pub type _bindgen_ty_1 = ::core::ffi::c_uint;
 pub type _bindgen_ty_2 = ::core::ffi::c_uint;
+pub type rui_cmd_kind = ::core::ffi::c_uint;
+pub type rui_backend_fn = ::core::option::Option<
+    unsafe extern "C" fn(cmd: *const rui_draw_cmd, user: *mut ::core::ffi::c_void),
+>;
 pub type rui_size_kind = ::core::ffi::c_uint;
 pub type rui_dir = ::core::ffi::c_uint;
-pub type rui_align = ::core::ffi::c_uint;
 pub type _bindgen_ty_3 = ::core::ffi::c_uint;
+pub type rui_align = ::core::ffi::c_uint;
+pub type _bindgen_ty_4 = ::core::ffi::c_uint;
 pub type rui_text_overflow = ::core::ffi::c_uint;
+pub type rui_paint_fn = ::core::option::Option<
+    unsafe extern "C" fn(ctx: *mut rui_ctx, rect: rui_rect, user: *mut ::core::ffi::c_void),
+>;
 pub type rui_icon_kind = ::core::ffi::c_uint;
 pub type rui_shape_kind = ::core::ffi::c_uint;
 pub type rui_button_kind = ::core::ffi::c_uint;
 pub type rui_status = ::core::ffi::c_uint;
 pub type rui_cursor = ::core::ffi::c_uint;
 pub type rui_role = ::core::ffi::c_uint;
-pub type _bindgen_ty_4 = ::core::ffi::c_uint;
+pub type _bindgen_ty_5 = ::core::ffi::c_uint;
 pub type rui_build_fn =
     ::core::option::Option<unsafe extern "C" fn(ctx: *mut rui_ctx, user: *mut ::core::ffi::c_void)>;
-pub type _bindgen_ty_5 = ::core::ffi::c_uint;
+pub type _bindgen_ty_6 = ::core::ffi::c_uint;
 pub type rui_tray_event_type = ::core::ffi::c_uint;
 #[repr(C)]
 #[derive(Debug)]
@@ -52,10 +61,13 @@ pub struct rui_config {
     pub frame_arena_bytes: usize,
     pub max_nodes: u32,
     pub max_quads: u32,
+    pub max_vertices: u32,
+    pub max_cmds: u32,
     pub state_slots: u32,
     pub glyph_slots: u32,
     pub atlas_min: u32,
     pub atlas_max: u32,
+    pub shape_glyphs: u32,
     pub alloc: ::core::option::Option<
         unsafe extern "C" fn(
             size: usize,
@@ -66,6 +78,21 @@ pub struct rui_config {
         unsafe extern "C" fn(ptr: *mut ::core::ffi::c_void, user: *mut ::core::ffi::c_void),
     >,
     pub alloc_user: *mut ::core::ffi::c_void,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct rui_font_axis {
+    pub tag: u32,
+    pub value: f32,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct rui_font_metrics {
+    pub ascent: f32,
+    pub descent: f32,
+    pub line_gap: f32,
+    pub units_per_em: f32,
+    pub axis_count: ::core::ffi::c_int,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -84,6 +111,38 @@ pub struct rui_theme {
     pub radius_panel: f32,
     pub icon_size: f32,
     pub motion_ms: f32,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct rui_colors {
+    pub bg: rui_color,
+    pub fg: rui_color,
+    pub border: rui_color,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct rui_style {
+    pub normal: rui_colors,
+    pub hover: rui_colors,
+    pub active: rui_colors,
+    pub selected: rui_colors,
+    pub disabled: rui_colors,
+    pub accent: rui_colors,
+    pub radius: f32,
+    pub border_w: f32,
+    pub pad_x: f32,
+    pub pad_y: f32,
+    pub height: f32,
+    pub gap: f32,
+    pub font: rui_font,
+    pub font_role: u8,
+    pub align: u8,
+    pub font_size: f32,
+    pub tracking: f32,
+    pub icon_size: f32,
+    pub shadow_blur: f32,
+    pub shadow_y: f32,
+    pub shadow: rui_color,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -107,9 +166,42 @@ pub struct rui_quad {
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
+pub struct rui_vertex {
+    pub x: f32,
+    pub y: f32,
+    pub u: f32,
+    pub v: f32,
+    pub color: u32,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct rui_draw_cmd {
+    pub kind: u8,
+    pub texture: u64,
+    pub tex_w: u32,
+    pub tex_h: u32,
+    pub first: u32,
+    pub count: u32,
+    pub clip_x0: i32,
+    pub clip_y0: i32,
+    pub clip_x1: i32,
+    pub clip_y1: i32,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub fn_: rui_backend_fn,
+    pub user: *mut ::core::ffi::c_void,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
 pub struct rui_draw_list {
+    pub cmds: *const rui_draw_cmd,
+    pub cmd_count: u32,
     pub quads: *const rui_quad,
     pub quad_count: u32,
+    pub vertices: *const rui_vertex,
+    pub vertex_count: u32,
     pub atlas_pixels: *const u8,
     pub atlas_size: u32,
     pub atlas_generation: u32,
@@ -124,6 +216,8 @@ pub struct rui_draw_list {
 pub struct rui_stats {
     pub nodes: u32,
     pub quads: u32,
+    pub vertices: u32,
+    pub cmds: u32,
     pub state_used: u32,
     pub glyphs_cached: u32,
     pub nodes_dropped: u32,
@@ -135,6 +229,9 @@ pub struct rui_stats {
     pub layout_passes: u32,
     pub bytes_reserved: usize,
     pub arena_high_water: usize,
+    pub shape_hits: u64,
+    pub shape_misses: u64,
+    pub text_heap_bytes: usize,
     pub frames: u64,
     pub frames_changed: u64,
 }
@@ -161,11 +258,15 @@ pub struct rui_box {
     pub pad_l: f32,
     pub bg: rui_color,
     pub border: rui_color,
+    pub border_sides: u8,
     pub border_w: f32,
     pub radius: f32,
     pub flags: u32,
     pub anchor_x: f32,
     pub anchor_y: f32,
+    pub shadow: rui_color,
+    pub shadow_blur: f32,
+    pub shadow_y: f32,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -183,6 +284,9 @@ pub struct rui_interaction {
 #[derive(Debug, Copy, Clone)]
 pub struct rui_text_style {
     pub role: rui_font_role,
+    pub font: rui_font,
+    pub tracking: f32,
+    pub line_height: f32,
     pub size: f32,
     pub color: rui_color,
     pub overflow: u8,
@@ -197,6 +301,7 @@ pub struct rui_button_opts {
     pub w: rui_size,
     pub disabled: bool,
     pub selected: bool,
+    pub style: *const rui_style,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -205,6 +310,7 @@ pub struct rui_input_opts {
     pub w: rui_size,
     pub password: bool,
     pub submit_on_enter: bool,
+    pub style: *const rui_style,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -214,6 +320,34 @@ pub struct rui_list_opts {
     pub selected: *mut ::core::ffi::c_int,
     pub w: rui_size,
     pub h: rui_size,
+    pub row_style: *const rui_style,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct rui_column {
+    pub title: *const ::core::ffi::c_char,
+    pub w: rui_size,
+    pub align: u8,
+    pub sortable: bool,
+    pub resizable: bool,
+    pub min_w: f32,
+    pub tooltip: *const ::core::ffi::c_char,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct rui_table_opts {
+    pub cols: *const rui_column,
+    pub ncols: ::core::ffi::c_int,
+    pub count: ::core::ffi::c_int,
+    pub row_height: f32,
+    pub selected: *mut ::core::ffi::c_int,
+    pub sort_col: *mut ::core::ffi::c_int,
+    pub sort_desc: *mut bool,
+    pub w: rui_size,
+    pub h: rui_size,
+    pub no_header: bool,
+    pub header_style: *const rui_style,
+    pub row_style: *const rui_style,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -289,7 +423,7 @@ pub struct rui_tray_event {
 pub const RUI_VERSION_MAJOR: u32 = 0;
 pub const RUI_VERSION_MINOR: u32 = 1;
 pub const RUI_VERSION_PATCH: u32 = 0;
-pub const RUI_NO_FONT: i32 = -1;
+pub const RUI_NO_FONT: u32 = 0;
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of rui_rect"][::core::mem::size_of::<rui_rect>() - 16usize];
@@ -310,7 +444,7 @@ const _: () = {
 };
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of rui_config"][::core::mem::size_of::<rui_config>() - 56usize];
+    ["Size of rui_config"][::core::mem::size_of::<rui_config>() - 72usize];
     ["Alignment of rui_config"][::core::mem::align_of::<rui_config>() - 8usize];
     ["Offset of field: rui_config::frame_arena_bytes"]
         [::core::mem::offset_of!(rui_config, frame_arena_bytes) - 0usize];
@@ -318,18 +452,47 @@ const _: () = {
         [::core::mem::offset_of!(rui_config, max_nodes) - 8usize];
     ["Offset of field: rui_config::max_quads"]
         [::core::mem::offset_of!(rui_config, max_quads) - 12usize];
+    ["Offset of field: rui_config::max_vertices"]
+        [::core::mem::offset_of!(rui_config, max_vertices) - 16usize];
+    ["Offset of field: rui_config::max_cmds"]
+        [::core::mem::offset_of!(rui_config, max_cmds) - 20usize];
     ["Offset of field: rui_config::state_slots"]
-        [::core::mem::offset_of!(rui_config, state_slots) - 16usize];
+        [::core::mem::offset_of!(rui_config, state_slots) - 24usize];
     ["Offset of field: rui_config::glyph_slots"]
-        [::core::mem::offset_of!(rui_config, glyph_slots) - 20usize];
+        [::core::mem::offset_of!(rui_config, glyph_slots) - 28usize];
     ["Offset of field: rui_config::atlas_min"]
-        [::core::mem::offset_of!(rui_config, atlas_min) - 24usize];
+        [::core::mem::offset_of!(rui_config, atlas_min) - 32usize];
     ["Offset of field: rui_config::atlas_max"]
-        [::core::mem::offset_of!(rui_config, atlas_max) - 28usize];
-    ["Offset of field: rui_config::alloc"][::core::mem::offset_of!(rui_config, alloc) - 32usize];
-    ["Offset of field: rui_config::free"][::core::mem::offset_of!(rui_config, free) - 40usize];
+        [::core::mem::offset_of!(rui_config, atlas_max) - 36usize];
+    ["Offset of field: rui_config::shape_glyphs"]
+        [::core::mem::offset_of!(rui_config, shape_glyphs) - 40usize];
+    ["Offset of field: rui_config::alloc"][::core::mem::offset_of!(rui_config, alloc) - 48usize];
+    ["Offset of field: rui_config::free"][::core::mem::offset_of!(rui_config, free) - 56usize];
     ["Offset of field: rui_config::alloc_user"]
-        [::core::mem::offset_of!(rui_config, alloc_user) - 48usize];
+        [::core::mem::offset_of!(rui_config, alloc_user) - 64usize];
+};
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of rui_font_axis"][::core::mem::size_of::<rui_font_axis>() - 8usize];
+    ["Alignment of rui_font_axis"][::core::mem::align_of::<rui_font_axis>() - 4usize];
+    ["Offset of field: rui_font_axis::tag"][::core::mem::offset_of!(rui_font_axis, tag) - 0usize];
+    ["Offset of field: rui_font_axis::value"]
+        [::core::mem::offset_of!(rui_font_axis, value) - 4usize];
+};
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of rui_font_metrics"][::core::mem::size_of::<rui_font_metrics>() - 20usize];
+    ["Alignment of rui_font_metrics"][::core::mem::align_of::<rui_font_metrics>() - 4usize];
+    ["Offset of field: rui_font_metrics::ascent"]
+        [::core::mem::offset_of!(rui_font_metrics, ascent) - 0usize];
+    ["Offset of field: rui_font_metrics::descent"]
+        [::core::mem::offset_of!(rui_font_metrics, descent) - 4usize];
+    ["Offset of field: rui_font_metrics::line_gap"]
+        [::core::mem::offset_of!(rui_font_metrics, line_gap) - 8usize];
+    ["Offset of field: rui_font_metrics::units_per_em"]
+        [::core::mem::offset_of!(rui_font_metrics, units_per_em) - 12usize];
+    ["Offset of field: rui_font_metrics::axis_count"]
+        [::core::mem::offset_of!(rui_font_metrics, axis_count) - 16usize];
 };
 pub const RUI_C_BG: rui_color_token = 0;
 pub const RUI_C_SURFACE: rui_color_token = 1;
@@ -386,6 +549,74 @@ const _: () = {
     ["Offset of field: rui_theme::motion_ms"]
         [::core::mem::offset_of!(rui_theme, motion_ms) - 144usize];
 };
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of rui_colors"][::core::mem::size_of::<rui_colors>() - 12usize];
+    ["Alignment of rui_colors"][::core::mem::align_of::<rui_colors>() - 1usize];
+    ["Offset of field: rui_colors::bg"][::core::mem::offset_of!(rui_colors, bg) - 0usize];
+    ["Offset of field: rui_colors::fg"][::core::mem::offset_of!(rui_colors, fg) - 4usize];
+    ["Offset of field: rui_colors::border"][::core::mem::offset_of!(rui_colors, border) - 8usize];
+};
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of rui_style"][::core::mem::size_of::<rui_style>() - 128usize];
+    ["Alignment of rui_style"][::core::mem::align_of::<rui_style>() - 4usize];
+    ["Offset of field: rui_style::normal"][::core::mem::offset_of!(rui_style, normal) - 0usize];
+    ["Offset of field: rui_style::hover"][::core::mem::offset_of!(rui_style, hover) - 12usize];
+    ["Offset of field: rui_style::active"][::core::mem::offset_of!(rui_style, active) - 24usize];
+    ["Offset of field: rui_style::selected"]
+        [::core::mem::offset_of!(rui_style, selected) - 36usize];
+    ["Offset of field: rui_style::disabled"]
+        [::core::mem::offset_of!(rui_style, disabled) - 48usize];
+    ["Offset of field: rui_style::accent"][::core::mem::offset_of!(rui_style, accent) - 60usize];
+    ["Offset of field: rui_style::radius"][::core::mem::offset_of!(rui_style, radius) - 72usize];
+    ["Offset of field: rui_style::border_w"]
+        [::core::mem::offset_of!(rui_style, border_w) - 76usize];
+    ["Offset of field: rui_style::pad_x"][::core::mem::offset_of!(rui_style, pad_x) - 80usize];
+    ["Offset of field: rui_style::pad_y"][::core::mem::offset_of!(rui_style, pad_y) - 84usize];
+    ["Offset of field: rui_style::height"][::core::mem::offset_of!(rui_style, height) - 88usize];
+    ["Offset of field: rui_style::gap"][::core::mem::offset_of!(rui_style, gap) - 92usize];
+    ["Offset of field: rui_style::font"][::core::mem::offset_of!(rui_style, font) - 96usize];
+    ["Offset of field: rui_style::font_role"]
+        [::core::mem::offset_of!(rui_style, font_role) - 100usize];
+    ["Offset of field: rui_style::align"][::core::mem::offset_of!(rui_style, align) - 101usize];
+    ["Offset of field: rui_style::font_size"]
+        [::core::mem::offset_of!(rui_style, font_size) - 104usize];
+    ["Offset of field: rui_style::tracking"]
+        [::core::mem::offset_of!(rui_style, tracking) - 108usize];
+    ["Offset of field: rui_style::icon_size"]
+        [::core::mem::offset_of!(rui_style, icon_size) - 112usize];
+    ["Offset of field: rui_style::shadow_blur"]
+        [::core::mem::offset_of!(rui_style, shadow_blur) - 116usize];
+    ["Offset of field: rui_style::shadow_y"]
+        [::core::mem::offset_of!(rui_style, shadow_y) - 120usize];
+    ["Offset of field: rui_style::shadow"][::core::mem::offset_of!(rui_style, shadow) - 124usize];
+};
+pub const RUI_STYLE_BUTTON: rui_style_id = 0;
+pub const RUI_STYLE_BUTTON_PRIMARY: rui_style_id = 1;
+pub const RUI_STYLE_BUTTON_GHOST: rui_style_id = 2;
+pub const RUI_STYLE_BUTTON_DANGER: rui_style_id = 3;
+pub const RUI_STYLE_INPUT: rui_style_id = 4;
+pub const RUI_STYLE_TOGGLE: rui_style_id = 5;
+pub const RUI_STYLE_CHECKBOX: rui_style_id = 6;
+pub const RUI_STYLE_SEGMENTED: rui_style_id = 7;
+pub const RUI_STYLE_SEGMENT: rui_style_id = 8;
+pub const RUI_STYLE_LIST_ROW: rui_style_id = 9;
+pub const RUI_STYLE_TABLE_HEADER: rui_style_id = 10;
+pub const RUI_STYLE_TABLE_ROW: rui_style_id = 11;
+pub const RUI_STYLE_POPUP: rui_style_id = 12;
+pub const RUI_STYLE_MENU_ITEM: rui_style_id = 13;
+pub const RUI_STYLE_BADGE: rui_style_id = 14;
+pub const RUI_STYLE_PROGRESS: rui_style_id = 15;
+pub const RUI_STYLE_SCROLLBAR: rui_style_id = 16;
+pub const RUI_STYLE_TOOLTIP: rui_style_id = 17;
+pub const RUI_STYLE_LINK: rui_style_id = 18;
+pub const RUI_STYLE_DETAILS: rui_style_id = 19;
+pub const RUI_STYLE_FOCUS: rui_style_id = 20;
+pub const RUI_STYLE_SECTION: rui_style_id = 21;
+pub const RUI_STYLE_SEPARATOR: rui_style_id = 22;
+pub const RUI_STYLE_TAB: rui_style_id = 23;
+pub const RUI_STYLE_COUNT: rui_style_id = 24;
 pub const RUI_KEY_NONE: rui_key = 0;
 pub const RUI_KEY_TAB: rui_key = 1;
 pub const RUI_KEY_ENTER: rui_key = 2;
@@ -440,60 +671,118 @@ const _: () = {
 };
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of rui_draw_list"][::core::mem::size_of::<rui_draw_list>() - 56usize];
-    ["Alignment of rui_draw_list"][::core::mem::align_of::<rui_draw_list>() - 8usize];
-    ["Offset of field: rui_draw_list::quads"]
-        [::core::mem::offset_of!(rui_draw_list, quads) - 0usize];
-    ["Offset of field: rui_draw_list::quad_count"]
-        [::core::mem::offset_of!(rui_draw_list, quad_count) - 8usize];
-    ["Offset of field: rui_draw_list::atlas_pixels"]
-        [::core::mem::offset_of!(rui_draw_list, atlas_pixels) - 16usize];
-    ["Offset of field: rui_draw_list::atlas_size"]
-        [::core::mem::offset_of!(rui_draw_list, atlas_size) - 24usize];
-    ["Offset of field: rui_draw_list::atlas_generation"]
-        [::core::mem::offset_of!(rui_draw_list, atlas_generation) - 28usize];
-    ["Offset of field: rui_draw_list::dirty_y0"]
-        [::core::mem::offset_of!(rui_draw_list, dirty_y0) - 32usize];
-    ["Offset of field: rui_draw_list::dirty_y1"]
-        [::core::mem::offset_of!(rui_draw_list, dirty_y1) - 36usize];
-    ["Offset of field: rui_draw_list::clear"]
-        [::core::mem::offset_of!(rui_draw_list, clear) - 40usize];
-    ["Offset of field: rui_draw_list::width_px"]
-        [::core::mem::offset_of!(rui_draw_list, width_px) - 44usize];
-    ["Offset of field: rui_draw_list::height_px"]
-        [::core::mem::offset_of!(rui_draw_list, height_px) - 48usize];
+    ["Size of rui_vertex"][::core::mem::size_of::<rui_vertex>() - 20usize];
+    ["Alignment of rui_vertex"][::core::mem::align_of::<rui_vertex>() - 4usize];
+    ["Offset of field: rui_vertex::x"][::core::mem::offset_of!(rui_vertex, x) - 0usize];
+    ["Offset of field: rui_vertex::y"][::core::mem::offset_of!(rui_vertex, y) - 4usize];
+    ["Offset of field: rui_vertex::u"][::core::mem::offset_of!(rui_vertex, u) - 8usize];
+    ["Offset of field: rui_vertex::v"][::core::mem::offset_of!(rui_vertex, v) - 12usize];
+    ["Offset of field: rui_vertex::color"][::core::mem::offset_of!(rui_vertex, color) - 16usize];
+};
+pub const RUI_CMD_QUADS: rui_cmd_kind = 0;
+pub const RUI_CMD_TRIANGLES: rui_cmd_kind = 1;
+pub const RUI_CMD_CALLBACK: rui_cmd_kind = 2;
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of rui_draw_cmd"][::core::mem::size_of::<rui_draw_cmd>() - 80usize];
+    ["Alignment of rui_draw_cmd"][::core::mem::align_of::<rui_draw_cmd>() - 8usize];
+    ["Offset of field: rui_draw_cmd::kind"][::core::mem::offset_of!(rui_draw_cmd, kind) - 0usize];
+    ["Offset of field: rui_draw_cmd::texture"]
+        [::core::mem::offset_of!(rui_draw_cmd, texture) - 8usize];
+    ["Offset of field: rui_draw_cmd::tex_w"]
+        [::core::mem::offset_of!(rui_draw_cmd, tex_w) - 16usize];
+    ["Offset of field: rui_draw_cmd::tex_h"]
+        [::core::mem::offset_of!(rui_draw_cmd, tex_h) - 20usize];
+    ["Offset of field: rui_draw_cmd::first"]
+        [::core::mem::offset_of!(rui_draw_cmd, first) - 24usize];
+    ["Offset of field: rui_draw_cmd::count"]
+        [::core::mem::offset_of!(rui_draw_cmd, count) - 28usize];
+    ["Offset of field: rui_draw_cmd::clip_x0"]
+        [::core::mem::offset_of!(rui_draw_cmd, clip_x0) - 32usize];
+    ["Offset of field: rui_draw_cmd::clip_y0"]
+        [::core::mem::offset_of!(rui_draw_cmd, clip_y0) - 36usize];
+    ["Offset of field: rui_draw_cmd::clip_x1"]
+        [::core::mem::offset_of!(rui_draw_cmd, clip_x1) - 40usize];
+    ["Offset of field: rui_draw_cmd::clip_y1"]
+        [::core::mem::offset_of!(rui_draw_cmd, clip_y1) - 44usize];
+    ["Offset of field: rui_draw_cmd::x"][::core::mem::offset_of!(rui_draw_cmd, x) - 48usize];
+    ["Offset of field: rui_draw_cmd::y"][::core::mem::offset_of!(rui_draw_cmd, y) - 52usize];
+    ["Offset of field: rui_draw_cmd::w"][::core::mem::offset_of!(rui_draw_cmd, w) - 56usize];
+    ["Offset of field: rui_draw_cmd::h"][::core::mem::offset_of!(rui_draw_cmd, h) - 60usize];
+    ["Offset of field: rui_draw_cmd::fn_"][::core::mem::offset_of!(rui_draw_cmd, fn_) - 64usize];
+    ["Offset of field: rui_draw_cmd::user"][::core::mem::offset_of!(rui_draw_cmd, user) - 72usize];
 };
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of rui_stats"][::core::mem::size_of::<rui_stats>() - 80usize];
+    ["Size of rui_draw_list"][::core::mem::size_of::<rui_draw_list>() - 88usize];
+    ["Alignment of rui_draw_list"][::core::mem::align_of::<rui_draw_list>() - 8usize];
+    ["Offset of field: rui_draw_list::cmds"][::core::mem::offset_of!(rui_draw_list, cmds) - 0usize];
+    ["Offset of field: rui_draw_list::cmd_count"]
+        [::core::mem::offset_of!(rui_draw_list, cmd_count) - 8usize];
+    ["Offset of field: rui_draw_list::quads"]
+        [::core::mem::offset_of!(rui_draw_list, quads) - 16usize];
+    ["Offset of field: rui_draw_list::quad_count"]
+        [::core::mem::offset_of!(rui_draw_list, quad_count) - 24usize];
+    ["Offset of field: rui_draw_list::vertices"]
+        [::core::mem::offset_of!(rui_draw_list, vertices) - 32usize];
+    ["Offset of field: rui_draw_list::vertex_count"]
+        [::core::mem::offset_of!(rui_draw_list, vertex_count) - 40usize];
+    ["Offset of field: rui_draw_list::atlas_pixels"]
+        [::core::mem::offset_of!(rui_draw_list, atlas_pixels) - 48usize];
+    ["Offset of field: rui_draw_list::atlas_size"]
+        [::core::mem::offset_of!(rui_draw_list, atlas_size) - 56usize];
+    ["Offset of field: rui_draw_list::atlas_generation"]
+        [::core::mem::offset_of!(rui_draw_list, atlas_generation) - 60usize];
+    ["Offset of field: rui_draw_list::dirty_y0"]
+        [::core::mem::offset_of!(rui_draw_list, dirty_y0) - 64usize];
+    ["Offset of field: rui_draw_list::dirty_y1"]
+        [::core::mem::offset_of!(rui_draw_list, dirty_y1) - 68usize];
+    ["Offset of field: rui_draw_list::clear"]
+        [::core::mem::offset_of!(rui_draw_list, clear) - 72usize];
+    ["Offset of field: rui_draw_list::width_px"]
+        [::core::mem::offset_of!(rui_draw_list, width_px) - 76usize];
+    ["Offset of field: rui_draw_list::height_px"]
+        [::core::mem::offset_of!(rui_draw_list, height_px) - 80usize];
+};
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of rui_stats"][::core::mem::size_of::<rui_stats>() - 112usize];
     ["Alignment of rui_stats"][::core::mem::align_of::<rui_stats>() - 8usize];
     ["Offset of field: rui_stats::nodes"][::core::mem::offset_of!(rui_stats, nodes) - 0usize];
     ["Offset of field: rui_stats::quads"][::core::mem::offset_of!(rui_stats, quads) - 4usize];
+    ["Offset of field: rui_stats::vertices"][::core::mem::offset_of!(rui_stats, vertices) - 8usize];
+    ["Offset of field: rui_stats::cmds"][::core::mem::offset_of!(rui_stats, cmds) - 12usize];
     ["Offset of field: rui_stats::state_used"]
-        [::core::mem::offset_of!(rui_stats, state_used) - 8usize];
+        [::core::mem::offset_of!(rui_stats, state_used) - 16usize];
     ["Offset of field: rui_stats::glyphs_cached"]
-        [::core::mem::offset_of!(rui_stats, glyphs_cached) - 12usize];
+        [::core::mem::offset_of!(rui_stats, glyphs_cached) - 20usize];
     ["Offset of field: rui_stats::nodes_dropped"]
-        [::core::mem::offset_of!(rui_stats, nodes_dropped) - 16usize];
+        [::core::mem::offset_of!(rui_stats, nodes_dropped) - 24usize];
     ["Offset of field: rui_stats::quads_dropped"]
-        [::core::mem::offset_of!(rui_stats, quads_dropped) - 20usize];
+        [::core::mem::offset_of!(rui_stats, quads_dropped) - 28usize];
     ["Offset of field: rui_stats::arena_overflows"]
-        [::core::mem::offset_of!(rui_stats, arena_overflows) - 24usize];
+        [::core::mem::offset_of!(rui_stats, arena_overflows) - 32usize];
     ["Offset of field: rui_stats::glyph_rasterized"]
-        [::core::mem::offset_of!(rui_stats, glyph_rasterized) - 28usize];
+        [::core::mem::offset_of!(rui_stats, glyph_rasterized) - 36usize];
     ["Offset of field: rui_stats::atlas_resets"]
-        [::core::mem::offset_of!(rui_stats, atlas_resets) - 32usize];
+        [::core::mem::offset_of!(rui_stats, atlas_resets) - 40usize];
     ["Offset of field: rui_stats::atlas_size"]
-        [::core::mem::offset_of!(rui_stats, atlas_size) - 36usize];
+        [::core::mem::offset_of!(rui_stats, atlas_size) - 44usize];
     ["Offset of field: rui_stats::layout_passes"]
-        [::core::mem::offset_of!(rui_stats, layout_passes) - 40usize];
+        [::core::mem::offset_of!(rui_stats, layout_passes) - 48usize];
     ["Offset of field: rui_stats::bytes_reserved"]
-        [::core::mem::offset_of!(rui_stats, bytes_reserved) - 48usize];
+        [::core::mem::offset_of!(rui_stats, bytes_reserved) - 56usize];
     ["Offset of field: rui_stats::arena_high_water"]
-        [::core::mem::offset_of!(rui_stats, arena_high_water) - 56usize];
-    ["Offset of field: rui_stats::frames"][::core::mem::offset_of!(rui_stats, frames) - 64usize];
+        [::core::mem::offset_of!(rui_stats, arena_high_water) - 64usize];
+    ["Offset of field: rui_stats::shape_hits"]
+        [::core::mem::offset_of!(rui_stats, shape_hits) - 72usize];
+    ["Offset of field: rui_stats::shape_misses"]
+        [::core::mem::offset_of!(rui_stats, shape_misses) - 80usize];
+    ["Offset of field: rui_stats::text_heap_bytes"]
+        [::core::mem::offset_of!(rui_stats, text_heap_bytes) - 88usize];
+    ["Offset of field: rui_stats::frames"][::core::mem::offset_of!(rui_stats, frames) - 96usize];
     ["Offset of field: rui_stats::frames_changed"]
-        [::core::mem::offset_of!(rui_stats, frames_changed) - 72usize];
+        [::core::mem::offset_of!(rui_stats, frames_changed) - 104usize];
 };
 pub const RUI_SIZE_FIT: rui_size_kind = 0;
 pub const RUI_SIZE_FIXED: rui_size_kind = 1;
@@ -510,18 +799,22 @@ const _: () = {
 };
 pub const RUI_COL: rui_dir = 0;
 pub const RUI_ROW: rui_dir = 1;
+pub const RUI_SIDE_TOP: _bindgen_ty_3 = 1;
+pub const RUI_SIDE_RIGHT: _bindgen_ty_3 = 2;
+pub const RUI_SIDE_BOTTOM: _bindgen_ty_3 = 4;
+pub const RUI_SIDE_LEFT: _bindgen_ty_3 = 8;
 pub const RUI_ALIGN_START: rui_align = 0;
 pub const RUI_ALIGN_CENTER: rui_align = 1;
 pub const RUI_ALIGN_END: rui_align = 2;
-pub const RUI_BOX_CLIP: _bindgen_ty_3 = 1;
-pub const RUI_BOX_SCROLL: _bindgen_ty_3 = 2;
-pub const RUI_BOX_HIT: _bindgen_ty_3 = 4;
-pub const RUI_BOX_FOCUSABLE: _bindgen_ty_3 = 8;
-pub const RUI_BOX_FLOATING: _bindgen_ty_3 = 16;
-pub const RUI_BOX_SHADOW: _bindgen_ty_3 = 32;
+pub const RUI_BOX_CLIP: _bindgen_ty_4 = 1;
+pub const RUI_BOX_SCROLL: _bindgen_ty_4 = 2;
+pub const RUI_BOX_HIT: _bindgen_ty_4 = 4;
+pub const RUI_BOX_FOCUSABLE: _bindgen_ty_4 = 8;
+pub const RUI_BOX_FLOATING: _bindgen_ty_4 = 16;
+pub const RUI_BOX_SHADOW: _bindgen_ty_4 = 32;
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of rui_box"][::core::mem::size_of::<rui_box>() - 84usize];
+    ["Size of rui_box"][::core::mem::size_of::<rui_box>() - 100usize];
     ["Alignment of rui_box"][::core::mem::align_of::<rui_box>() - 4usize];
     ["Offset of field: rui_box::w"][::core::mem::offset_of!(rui_box, w) - 0usize];
     ["Offset of field: rui_box::h"][::core::mem::offset_of!(rui_box, h) - 16usize];
@@ -537,11 +830,17 @@ const _: () = {
     ["Offset of field: rui_box::pad_l"][::core::mem::offset_of!(rui_box, pad_l) - 52usize];
     ["Offset of field: rui_box::bg"][::core::mem::offset_of!(rui_box, bg) - 56usize];
     ["Offset of field: rui_box::border"][::core::mem::offset_of!(rui_box, border) - 60usize];
-    ["Offset of field: rui_box::border_w"][::core::mem::offset_of!(rui_box, border_w) - 64usize];
-    ["Offset of field: rui_box::radius"][::core::mem::offset_of!(rui_box, radius) - 68usize];
-    ["Offset of field: rui_box::flags"][::core::mem::offset_of!(rui_box, flags) - 72usize];
-    ["Offset of field: rui_box::anchor_x"][::core::mem::offset_of!(rui_box, anchor_x) - 76usize];
-    ["Offset of field: rui_box::anchor_y"][::core::mem::offset_of!(rui_box, anchor_y) - 80usize];
+    ["Offset of field: rui_box::border_sides"]
+        [::core::mem::offset_of!(rui_box, border_sides) - 64usize];
+    ["Offset of field: rui_box::border_w"][::core::mem::offset_of!(rui_box, border_w) - 68usize];
+    ["Offset of field: rui_box::radius"][::core::mem::offset_of!(rui_box, radius) - 72usize];
+    ["Offset of field: rui_box::flags"][::core::mem::offset_of!(rui_box, flags) - 76usize];
+    ["Offset of field: rui_box::anchor_x"][::core::mem::offset_of!(rui_box, anchor_x) - 80usize];
+    ["Offset of field: rui_box::anchor_y"][::core::mem::offset_of!(rui_box, anchor_y) - 84usize];
+    ["Offset of field: rui_box::shadow"][::core::mem::offset_of!(rui_box, shadow) - 88usize];
+    ["Offset of field: rui_box::shadow_blur"]
+        [::core::mem::offset_of!(rui_box, shadow_blur) - 92usize];
+    ["Offset of field: rui_box::shadow_y"][::core::mem::offset_of!(rui_box, shadow_y) - 96usize];
 };
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
@@ -569,19 +868,25 @@ pub const RUI_TEXT_WRAP: rui_text_overflow = 1;
 pub const RUI_TEXT_CLIP: rui_text_overflow = 2;
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of rui_text_style"][::core::mem::size_of::<rui_text_style>() - 32usize];
+    ["Size of rui_text_style"][::core::mem::size_of::<rui_text_style>() - 44usize];
     ["Alignment of rui_text_style"][::core::mem::align_of::<rui_text_style>() - 4usize];
     ["Offset of field: rui_text_style::role"]
         [::core::mem::offset_of!(rui_text_style, role) - 0usize];
+    ["Offset of field: rui_text_style::font"]
+        [::core::mem::offset_of!(rui_text_style, font) - 4usize];
+    ["Offset of field: rui_text_style::tracking"]
+        [::core::mem::offset_of!(rui_text_style, tracking) - 8usize];
+    ["Offset of field: rui_text_style::line_height"]
+        [::core::mem::offset_of!(rui_text_style, line_height) - 12usize];
     ["Offset of field: rui_text_style::size"]
-        [::core::mem::offset_of!(rui_text_style, size) - 4usize];
+        [::core::mem::offset_of!(rui_text_style, size) - 16usize];
     ["Offset of field: rui_text_style::color"]
-        [::core::mem::offset_of!(rui_text_style, color) - 8usize];
+        [::core::mem::offset_of!(rui_text_style, color) - 20usize];
     ["Offset of field: rui_text_style::overflow"]
-        [::core::mem::offset_of!(rui_text_style, overflow) - 12usize];
+        [::core::mem::offset_of!(rui_text_style, overflow) - 24usize];
     ["Offset of field: rui_text_style::align"]
-        [::core::mem::offset_of!(rui_text_style, align) - 13usize];
-    ["Offset of field: rui_text_style::w"][::core::mem::offset_of!(rui_text_style, w) - 16usize];
+        [::core::mem::offset_of!(rui_text_style, align) - 25usize];
+    ["Offset of field: rui_text_style::w"][::core::mem::offset_of!(rui_text_style, w) - 28usize];
 };
 pub const RUI_ICON_NONE: rui_icon_kind = 0;
 pub const RUI_ICON_CHECK: rui_icon_kind = 1;
@@ -617,8 +922,8 @@ pub const RUI_BUTTON_GHOST: rui_button_kind = 2;
 pub const RUI_BUTTON_DANGER: rui_button_kind = 3;
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of rui_button_opts"][::core::mem::size_of::<rui_button_opts>() - 28usize];
-    ["Alignment of rui_button_opts"][::core::mem::align_of::<rui_button_opts>() - 4usize];
+    ["Size of rui_button_opts"][::core::mem::size_of::<rui_button_opts>() - 40usize];
+    ["Alignment of rui_button_opts"][::core::mem::align_of::<rui_button_opts>() - 8usize];
     ["Offset of field: rui_button_opts::kind"]
         [::core::mem::offset_of!(rui_button_opts, kind) - 0usize];
     ["Offset of field: rui_button_opts::icon"]
@@ -628,6 +933,8 @@ const _: () = {
         [::core::mem::offset_of!(rui_button_opts, disabled) - 24usize];
     ["Offset of field: rui_button_opts::selected"]
         [::core::mem::offset_of!(rui_button_opts, selected) - 25usize];
+    ["Offset of field: rui_button_opts::style"]
+        [::core::mem::offset_of!(rui_button_opts, style) - 32usize];
 };
 pub const RUI_STATUS_OK: rui_status = 0;
 pub const RUI_STATUS_INFO: rui_status = 1;
@@ -638,7 +945,7 @@ pub const RUI_STATUS_CRIT: rui_status = 5;
 pub const RUI_STATUS_IDLE: rui_status = 6;
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of rui_input_opts"][::core::mem::size_of::<rui_input_opts>() - 32usize];
+    ["Size of rui_input_opts"][::core::mem::size_of::<rui_input_opts>() - 40usize];
     ["Alignment of rui_input_opts"][::core::mem::align_of::<rui_input_opts>() - 8usize];
     ["Offset of field: rui_input_opts::placeholder"]
         [::core::mem::offset_of!(rui_input_opts, placeholder) - 0usize];
@@ -647,10 +954,12 @@ const _: () = {
         [::core::mem::offset_of!(rui_input_opts, password) - 24usize];
     ["Offset of field: rui_input_opts::submit_on_enter"]
         [::core::mem::offset_of!(rui_input_opts, submit_on_enter) - 25usize];
+    ["Offset of field: rui_input_opts::style"]
+        [::core::mem::offset_of!(rui_input_opts, style) - 32usize];
 };
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of rui_list_opts"][::core::mem::size_of::<rui_list_opts>() - 48usize];
+    ["Size of rui_list_opts"][::core::mem::size_of::<rui_list_opts>() - 56usize];
     ["Alignment of rui_list_opts"][::core::mem::align_of::<rui_list_opts>() - 8usize];
     ["Offset of field: rui_list_opts::count"]
         [::core::mem::offset_of!(rui_list_opts, count) - 0usize];
@@ -660,9 +969,56 @@ const _: () = {
         [::core::mem::offset_of!(rui_list_opts, selected) - 8usize];
     ["Offset of field: rui_list_opts::w"][::core::mem::offset_of!(rui_list_opts, w) - 16usize];
     ["Offset of field: rui_list_opts::h"][::core::mem::offset_of!(rui_list_opts, h) - 32usize];
+    ["Offset of field: rui_list_opts::row_style"]
+        [::core::mem::offset_of!(rui_list_opts, row_style) - 48usize];
 };
 pub const RUI_CURSOR_DEFAULT: rui_cursor = 0;
 pub const RUI_CURSOR_TEXT: rui_cursor = 1;
+pub const RUI_CURSOR_POINTER: rui_cursor = 2;
+pub const RUI_CURSOR_RESIZE_H: rui_cursor = 3;
+pub const RUI_CURSOR_RESIZE_V: rui_cursor = 4;
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of rui_column"][::core::mem::size_of::<rui_column>() - 40usize];
+    ["Alignment of rui_column"][::core::mem::align_of::<rui_column>() - 8usize];
+    ["Offset of field: rui_column::title"][::core::mem::offset_of!(rui_column, title) - 0usize];
+    ["Offset of field: rui_column::w"][::core::mem::offset_of!(rui_column, w) - 8usize];
+    ["Offset of field: rui_column::align"][::core::mem::offset_of!(rui_column, align) - 24usize];
+    ["Offset of field: rui_column::sortable"]
+        [::core::mem::offset_of!(rui_column, sortable) - 25usize];
+    ["Offset of field: rui_column::resizable"]
+        [::core::mem::offset_of!(rui_column, resizable) - 26usize];
+    ["Offset of field: rui_column::min_w"][::core::mem::offset_of!(rui_column, min_w) - 28usize];
+    ["Offset of field: rui_column::tooltip"]
+        [::core::mem::offset_of!(rui_column, tooltip) - 32usize];
+};
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of rui_table_opts"][::core::mem::size_of::<rui_table_opts>() - 104usize];
+    ["Alignment of rui_table_opts"][::core::mem::align_of::<rui_table_opts>() - 8usize];
+    ["Offset of field: rui_table_opts::cols"]
+        [::core::mem::offset_of!(rui_table_opts, cols) - 0usize];
+    ["Offset of field: rui_table_opts::ncols"]
+        [::core::mem::offset_of!(rui_table_opts, ncols) - 8usize];
+    ["Offset of field: rui_table_opts::count"]
+        [::core::mem::offset_of!(rui_table_opts, count) - 12usize];
+    ["Offset of field: rui_table_opts::row_height"]
+        [::core::mem::offset_of!(rui_table_opts, row_height) - 16usize];
+    ["Offset of field: rui_table_opts::selected"]
+        [::core::mem::offset_of!(rui_table_opts, selected) - 24usize];
+    ["Offset of field: rui_table_opts::sort_col"]
+        [::core::mem::offset_of!(rui_table_opts, sort_col) - 32usize];
+    ["Offset of field: rui_table_opts::sort_desc"]
+        [::core::mem::offset_of!(rui_table_opts, sort_desc) - 40usize];
+    ["Offset of field: rui_table_opts::w"][::core::mem::offset_of!(rui_table_opts, w) - 48usize];
+    ["Offset of field: rui_table_opts::h"][::core::mem::offset_of!(rui_table_opts, h) - 64usize];
+    ["Offset of field: rui_table_opts::no_header"]
+        [::core::mem::offset_of!(rui_table_opts, no_header) - 80usize];
+    ["Offset of field: rui_table_opts::header_style"]
+        [::core::mem::offset_of!(rui_table_opts, header_style) - 88usize];
+    ["Offset of field: rui_table_opts::row_style"]
+        [::core::mem::offset_of!(rui_table_opts, row_style) - 96usize];
+};
 pub const RUI_ROLE_NONE: rui_role = 0;
 pub const RUI_ROLE_TEXT: rui_role = 1;
 pub const RUI_ROLE_BUTTON: rui_role = 2;
@@ -692,13 +1048,13 @@ const _: () = {
     ["Offset of field: rui_node_info::label"]
         [::core::mem::offset_of!(rui_node_info, label) - 24usize];
 };
-pub const RUI_WIN_RESIZABLE: _bindgen_ty_4 = 1;
-pub const RUI_WIN_UNDECORATED: _bindgen_ty_4 = 2;
-pub const RUI_WIN_TOPMOST: _bindgen_ty_4 = 4;
-pub const RUI_WIN_PLACE_CURSOR: _bindgen_ty_4 = 8;
-pub const RUI_WIN_PLACE_ANCHOR: _bindgen_ty_4 = 16;
-pub const RUI_WIN_HIDE_ON_BLUR: _bindgen_ty_4 = 32;
-pub const RUI_WIN_NO_VSYNC: _bindgen_ty_4 = 64;
+pub const RUI_WIN_RESIZABLE: _bindgen_ty_5 = 1;
+pub const RUI_WIN_UNDECORATED: _bindgen_ty_5 = 2;
+pub const RUI_WIN_TOPMOST: _bindgen_ty_5 = 4;
+pub const RUI_WIN_PLACE_CURSOR: _bindgen_ty_5 = 8;
+pub const RUI_WIN_PLACE_ANCHOR: _bindgen_ty_5 = 16;
+pub const RUI_WIN_HIDE_ON_BLUR: _bindgen_ty_5 = 32;
+pub const RUI_WIN_NO_VSYNC: _bindgen_ty_5 = 64;
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of rui_window_desc"][::core::mem::size_of::<rui_window_desc>() - 48usize];
@@ -739,10 +1095,10 @@ const _: () = {
     ["Offset of field: rui_window_stats::last_draw_ms"]
         [::core::mem::offset_of!(rui_window_stats, last_draw_ms) - 56usize];
 };
-pub const RUI_TRAY_ITEM_SEPARATOR: _bindgen_ty_5 = 1;
-pub const RUI_TRAY_ITEM_DISABLED: _bindgen_ty_5 = 2;
-pub const RUI_TRAY_ITEM_CHECKABLE: _bindgen_ty_5 = 4;
-pub const RUI_TRAY_ITEM_CHECKED: _bindgen_ty_5 = 8;
+pub const RUI_TRAY_ITEM_SEPARATOR: _bindgen_ty_6 = 1;
+pub const RUI_TRAY_ITEM_DISABLED: _bindgen_ty_6 = 2;
+pub const RUI_TRAY_ITEM_CHECKABLE: _bindgen_ty_6 = 4;
+pub const RUI_TRAY_ITEM_CHECKED: _bindgen_ty_6 = 8;
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of rui_tray_item"][::core::mem::size_of::<rui_tray_item>() - 24usize];
@@ -819,10 +1175,45 @@ unsafe extern "C" {
     ) -> rui_font;
     pub fn rui_font_add_system_fallback(ctx: *mut rui_ctx) -> rui_font;
     pub fn rui_font_set_fallback(ctx: *mut rui_ctx, font: rui_font, fallback: rui_font) -> bool;
+    pub fn rui_font_variant(
+        ctx: *mut rui_ctx,
+        base: rui_font,
+        axes: *const rui_font_axis,
+        naxes: ::core::ffi::c_int,
+        features: *const ::core::ffi::c_char,
+    ) -> rui_font;
+    pub fn rui_font_set_synthetic(ctx: *mut rui_ctx, font: rui_font, bold: f32, slant: f32)
+        -> bool;
+    pub fn rui_font_replace_memory(
+        ctx: *mut rui_ctx,
+        font: rui_font,
+        data: *const ::core::ffi::c_void,
+        size: usize,
+        index: ::core::ffi::c_int,
+        copy: bool,
+    ) -> bool;
+    pub fn rui_font_replace_file(
+        ctx: *mut rui_ctx,
+        font: rui_font,
+        path: *const ::core::ffi::c_char,
+        index: ::core::ffi::c_int,
+    ) -> bool;
+    pub fn rui_font_get_metrics(
+        ctx: *mut rui_ctx,
+        font: rui_font,
+        size: f32,
+        out: *mut rui_font_metrics,
+    ) -> bool;
+    pub fn rui_font_has_glyph(ctx: *mut rui_ctx, font: rui_font, codepoint: u32) -> bool;
     pub fn rui_theme_dark() -> rui_theme;
     pub fn rui_theme_light() -> rui_theme;
     pub fn rui_set_theme(ctx: *mut rui_ctx, theme: *const rui_theme);
     pub fn rui_get_theme(ctx: *const rui_ctx) -> *const rui_theme;
+    pub fn rui_style_default(theme: *const rui_theme, id: rui_style_id) -> rui_style;
+    pub fn rui_set_style(ctx: *mut rui_ctx, id: rui_style_id, style: *const rui_style);
+    pub fn rui_get_style(ctx: *const rui_ctx, id: rui_style_id) -> *const rui_style;
+    pub fn rui_push_style(ctx: *mut rui_ctx, id: rui_style_id, style: *const rui_style);
+    pub fn rui_pop_style(ctx: *mut rui_ctx);
     pub fn rui_input_mouse_move(ctx: *mut rui_ctx, x: f32, y: f32);
     pub fn rui_input_mouse_button(ctx: *mut rui_ctx, button: ::core::ffi::c_int, down: bool);
     pub fn rui_input_mouse_leave(ctx: *mut rui_ctx);
@@ -835,6 +1226,14 @@ unsafe extern "C" {
         repeat: bool,
     );
     pub fn rui_input_char(ctx: *mut rui_ctx, codepoint: u32);
+    pub fn rui_input_preedit(
+        ctx: *mut rui_ctx,
+        utf8: *const ::core::ffi::c_char,
+        caret: ::core::ffi::c_int,
+        target_start: ::core::ffi::c_int,
+        target_len: ::core::ffi::c_int,
+    );
+    pub fn rui_ime_take_reset(ctx: *mut rui_ctx) -> bool;
     pub fn rui_input_focus(ctx: *mut rui_ctx, focused: bool);
     pub fn rui_input_pending(ctx: *const rui_ctx) -> bool;
     pub fn rui_set_clipboard(
@@ -879,7 +1278,92 @@ unsafe extern "C" {
         role: rui_font_role,
         size: f32,
     ) -> f32;
-    pub fn rui_icon(ctx: *mut rui_ctx, icon: rui_icon_kind, size: f32, color: rui_color);
+    pub fn rui_custom(
+        ctx: *mut rui_ctx,
+        w: rui_size,
+        h: rui_size,
+        paint: rui_paint_fn,
+        user: *mut ::core::ffi::c_void,
+    );
+    pub fn rui_draw_rect(ctx: *mut rui_ctx, r: rui_rect, radius: f32, color: rui_color);
+    pub fn rui_draw_rect_lines(
+        ctx: *mut rui_ctx,
+        r: rui_rect,
+        radius: f32,
+        width: f32,
+        color: rui_color,
+    );
+    pub fn rui_draw_line(
+        ctx: *mut rui_ctx,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        width: f32,
+        color: rui_color,
+    );
+    pub fn rui_draw_polyline(
+        ctx: *mut rui_ctx,
+        xy: *const f32,
+        n: ::core::ffi::c_int,
+        width: f32,
+        color: rui_color,
+    );
+    pub fn rui_draw_area(
+        ctx: *mut rui_ctx,
+        xy: *const f32,
+        n: ::core::ffi::c_int,
+        baseline: f32,
+        color: rui_color,
+    );
+    pub fn rui_draw_convex(
+        ctx: *mut rui_ctx,
+        xy: *const f32,
+        n: ::core::ffi::c_int,
+        color: rui_color,
+    );
+    pub fn rui_draw_text(
+        ctx: *mut rui_ctx,
+        x: f32,
+        y: f32,
+        utf8: *const ::core::ffi::c_char,
+        style: *const rui_text_style,
+    );
+    pub fn rui_draw_icon(
+        ctx: *mut rui_ctx,
+        r: rui_rect,
+        icon: ::core::ffi::c_int,
+        color: rui_color,
+    );
+    pub fn rui_draw_image(
+        ctx: *mut rui_ctx,
+        r: rui_rect,
+        texture: u64,
+        tex_w: ::core::ffi::c_int,
+        tex_h: ::core::ffi::c_int,
+        src: rui_rect,
+        tint: rui_color,
+    );
+    pub fn rui_draw_callback(
+        ctx: *mut rui_ctx,
+        r: rui_rect,
+        fn_: rui_backend_fn,
+        user: *mut ::core::ffi::c_void,
+    );
+    pub fn rui_image(
+        ctx: *mut rui_ctx,
+        texture: u64,
+        tex_w: ::core::ffi::c_int,
+        tex_h: ::core::ffi::c_int,
+        w: rui_size,
+        h: rui_size,
+    );
+    pub fn rui_icon(ctx: *mut rui_ctx, icon: ::core::ffi::c_int, size: f32, color: rui_color);
+    pub fn rui_icon_svg(
+        ctx: *mut rui_ctx,
+        svg: *const ::core::ffi::c_char,
+        stroke_width: f32,
+    ) -> ::core::ffi::c_int;
     pub fn rui_shape(ctx: *mut rui_ctx, shape: rui_shape_kind, size: f32, color: rui_color);
     pub fn rui_button(ctx: *mut rui_ctx, label: *const ::core::ffi::c_char) -> bool;
     pub fn rui_button_ex(
@@ -974,6 +1458,39 @@ unsafe extern "C" {
         value: *mut bool,
     ) -> bool;
     pub fn rui_cursor_hint(ctx: *const rui_ctx) -> rui_cursor;
+    pub fn rui_set_cursor(ctx: *mut rui_ctx, cursor: rui_cursor);
+    pub fn rui_mouse_pos(ctx: *const rui_ctx, x: *mut f32, y: *mut f32);
+    pub fn rui_mouse_down(ctx: *const rui_ctx, button: ::core::ffi::c_int) -> bool;
+    pub fn rui_drag_delta(ctx: *const rui_ctx, id: rui_id, dx: *mut f32, dy: *mut f32) -> bool;
+    pub fn rui_key_pressed(ctx: *mut rui_ctx, key: rui_key, mods: *mut ::core::ffi::c_int) -> bool;
+    pub fn rui_hovered(ctx: *const rui_ctx) -> rui_id;
+    pub fn rui_frame_size(ctx: *const rui_ctx, width: *mut f32, height: *mut f32, scale: *mut f32);
+    pub fn rui_link(ctx: *mut rui_ctx, label: *const ::core::ffi::c_char) -> bool;
+    pub fn rui_tooltip(ctx: *mut rui_ctx, text: *const ::core::ffi::c_char);
+    pub fn rui_tooltip_ex(ctx: *mut rui_ctx, text: *const ::core::ffi::c_char, delay: f32);
+    pub fn rui_details_begin(
+        ctx: *mut rui_ctx,
+        label: *const ::core::ffi::c_char,
+        open: *mut bool,
+    ) -> bool;
+    pub fn rui_details_end(ctx: *mut rui_ctx);
+    pub fn rui_text_selectable(
+        ctx: *mut rui_ctx,
+        id_label: *const ::core::ffi::c_char,
+        utf8: *const ::core::ffi::c_char,
+        style: *const rui_text_style,
+    );
+    pub fn rui_table_begin(
+        ctx: *mut rui_ctx,
+        id_label: *const ::core::ffi::c_char,
+        opts: *const rui_table_opts,
+        first: *mut ::core::ffi::c_int,
+        last: *mut ::core::ffi::c_int,
+    ) -> bool;
+    pub fn rui_table_row_begin(ctx: *mut rui_ctx, index: ::core::ffi::c_int) -> rui_interaction;
+    pub fn rui_table_cell(ctx: *mut rui_ctx);
+    pub fn rui_table_row_end(ctx: *mut rui_ctx);
+    pub fn rui_table_end(ctx: *mut rui_ctx);
     pub fn rui_focused(ctx: *const rui_ctx) -> rui_id;
     pub fn rui_set_focus(ctx: *mut rui_ctx, id: rui_id);
     pub fn rui_place_near(
