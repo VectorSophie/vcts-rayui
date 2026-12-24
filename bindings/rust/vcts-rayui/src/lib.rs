@@ -585,6 +585,12 @@ impl Ui {
     }
 }
 
+/// Counters of the window loop: sleeps, frames built and drawn, atlas uploads, and the last frame's build and draw
+/// (GPU submission and swap) times.
+pub fn window_stats() -> sys::rui_window_stats {
+    unsafe { sys::rui_window_get_stats() }
+}
+
 /// Makes the window build a frame soon. Safe from any thread.
 pub fn wake() {
     unsafe { sys::rui_window_wake() }
