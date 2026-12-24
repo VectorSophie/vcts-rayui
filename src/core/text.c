@@ -86,11 +86,11 @@ rui_font rui_font_add_memory(rui_ctx *ctx, const void *data, size_t size, int in
         return RUI_NO_FONT;
     }
     f->data = bytes;
-    f->fallback = RUI_NO_FONT;
+    f->fallback = -1;
     stbtt_GetFontVMetrics(&f->info, &f->ascent, &f->descent, &f->line_gap);
     f->em_scale = stbtt_ScaleForMappingEmToPixels(&f->info, 1.0f);
     ctx->fonts[ctx->font_count] = f;
-    return ctx->font_count++;
+    return ++ctx->font_count; /* public handles are 1-based: 0 is "none" so zeroed styles mean "default" */
 }
 
 /* ---- read-only file mappings ---------------------------------------------------------------------------------- */
@@ -143,8 +143,8 @@ rui_font rui_font_add_file(rui_ctx *ctx, const char *path, int index) {
     if (!map) return RUI_NO_FONT;
     rui_font f = rui_font_add_memory(ctx, map, size, index, false);
     if (f == RUI_NO_FONT) { unmap_file(map, size); return RUI_NO_FONT; }
-    ctx->fonts[f]->map = map;
-    ctx->fonts[f]->map_size = size;
+    ctx->fonts[f - 1]->map = map;
+    ctx->fonts[f - 1]->map_size = size;
     return f;
 }
 
@@ -178,8 +178,9 @@ rui_font rui_font_add_system_fallback(rui_ctx *ctx) {
 }
 
 bool rui_font_set_fallback(rui_ctx *ctx, rui_font font, rui_font fallback) {
-    if (font < 0 || font >= ctx->font_count || fallback >= ctx->font_count || font == fallback) return false;
-    ctx->fonts[font]->fallback = fallback;
+    int fi = font - 1, fb = fallback - 1; /* internal indices; -1 = none */
+    if (fi < 0 || fi >= ctx->font_count || fb >= ctx->font_count || fi == fb) return false;
+    ctx->fonts[fi]->fallback = fb < 0 ? -1 : fb;
     for (uint32_t i = 0; i < RUI_GLYPH_LOOKUP; i++) ctx->glyph_lookup[i].codepoint = 0xFFFFFFFFu;
     ctx->glyph_lookup_used = 0;
     return true;
@@ -195,12 +196,17 @@ void rui__fonts_free(rui_ctx *ctx) {
     ctx->font_count = 0;
 }
 
-rui_font rui__role_font(const rui_ctx *ctx, int role) {
-    rui_font f = (role >= 0 && role < RUI_F_COUNT) ? ctx->theme.font[role] : RUI_NO_FONT;
-    if (f < 0 || f >= ctx->font_count) f = ctx->theme.font[RUI_F_BODY];
-    if (f < 0 || f >= ctx->font_count) f = ctx->font_count ? 0 : RUI_NO_FONT;
+/* Internal font index (0-based, -1 none) for a public handle, falling back to the theme's role font, then body, then
+ * the first font loaded. */
+int rui__font_index(const rui_ctx *ctx, rui_font handle, int role) {
+    int f = handle - 1;
+    if (f < 0 || f >= ctx->font_count) f = ((role >= 0 && role < RUI_F_COUNT) ? ctx->theme.font[role] : 0) - 1;
+    if (f < 0 || f >= ctx->font_count) f = ctx->theme.font[RUI_F_BODY] - 1;
+    if (f < 0 || f >= ctx->font_count) f = ctx->font_count ? 0 : -1;
     return f;
 }
+
+rui_font rui__role_font(const rui_ctx *ctx, int role) { return rui__font_index(ctx, RUI_NO_FONT, role); }
 
 float rui__font_scale(rui_ctx *ctx, int font, float size_px) { return ctx->fonts[font]->em_scale * size_px; }
 
@@ -345,6 +351,9 @@ void rui_text(rui_ctx *ctx, const char *utf8, const rui_text_style *style) {
     n->label = copy;
     if (style) {
         n->font_role = (uint8_t)style->role;
+        n->font_handle = style->font;
+        n->tracking = style->tracking;
+        n->line_h = style->line_height;
         n->font_size = style->size;
         n->color = style->color;
         n->overflow = style->overflow;

@@ -13,7 +13,7 @@ static float clamp_size(const rui_size *s, float v) {
     return v < 0 ? 0 : v;
 }
 
-static float line_h(const rui_ctx *ctx, const rui_node *n) { return n->font_size * ctx->theme.line_height; }
+static float line_h(const rui_ctx *ctx, const rui_node *n) { return n->font_size * (n->line_h > 0 ? n->line_h : ctx->theme.line_height); }
 
 static bool is_flow(const rui_node *n) { return !(n->flags & RUI_BOX_FLOATING); }
 
@@ -42,7 +42,7 @@ static void pass_fit(rui_ctx *ctx, bool horizontal) {
             content = inner + (horizontal ? n->pad[1] + n->pad[3] : n->pad[0] + n->pad[2]);
             if (!horizontal && (n->flags & RUI_BOX_SCROLL)) n->content_h = content;
         } else if (n->kind == RUI_NODE_TEXT) {
-            if (horizontal) content = rui__measure(ctx, rui__role_font(ctx, n->font_role), n->font_size, n->text, n->text_len);
+            if (horizontal) content = rui__measure(ctx, rui__font_index(ctx, n->font_handle, n->font_role), n->font_size, n->text, n->text_len);
             else content = n->fit_h; /* set by the wrap step */
         } else if (n->kind == RUI_NODE_SPRITE) {
             content = n->font_size;
@@ -144,7 +144,7 @@ static void pass_wrap(rui_ctx *ctx) {
         if (n->kind != RUI_NODE_TEXT) continue;
         float lh = line_h(ctx, n);
         if (n->overflow != RUI_TEXT_WRAP || n->text_len == 0) { n->fit_h = lh; continue; }
-        rui_font f = rui__role_font(ctx, n->font_role);
+        rui_font f = rui__font_index(ctx, n->font_handle, n->font_role);
         int lines = 0;
         size_t at = 0, next = 0;
         float w = RUI_MAX(n->w, n->font_size);

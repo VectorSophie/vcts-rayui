@@ -25,8 +25,8 @@ bool sample_fonts(rui_ctx *ctx, const char *dir) {
     rui_font mono = rui_font_add_file(ctx, p, 0);
     snprintf(p, sizeof p, "%s/Pretendard-Regular.otf", dir);
     rui_font cjk = rui_font_add_file(ctx, p, 0);
-    if (body < 0 || strong < 0 || mono < 0) return false;
-    if (cjk >= 0) { rui_font_set_fallback(ctx, body, cjk); rui_font_set_fallback(ctx, strong, cjk); rui_font_set_fallback(ctx, mono, cjk); }
+    if (body == RUI_NO_FONT || strong == RUI_NO_FONT || mono == RUI_NO_FONT) return false;
+    if (cjk != RUI_NO_FONT) { rui_font_set_fallback(ctx, body, cjk); rui_font_set_fallback(ctx, strong, cjk); rui_font_set_fallback(ctx, mono, cjk); }
     rui_theme t = *rui_get_theme(ctx);
     t.font[RUI_F_BODY] = body; t.font[RUI_F_STRONG] = strong; t.font[RUI_F_MONO] = mono; t.font[RUI_F_DISPLAY] = strong;
     rui_set_theme(ctx, &t);

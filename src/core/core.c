@@ -93,12 +93,7 @@ rui_ctx *rui_create(const rui_config *in) {
     ctx->nodes = rui__alloc(ctx, sizeof(rui_node) * cfg.max_nodes);
     ctx->quads = rui__alloc(ctx, sizeof(rui_quad) * cfg.max_quads);
     ctx->verts = rui__alloc(ctx, sizeof(rui_vertex) * cfg.max_vertices);
-    ctx->icons = rui__alloc(ctx, sizeof(rui_custom_icon) * RUI_MAX_CUSTOM_ICONS);
-    ctx->icon_subs = rui__alloc(ctx, sizeof(rui_icon_subpath) * RUI_ICON_SUBPATH_POOL);
-    ctx->icon_pts = rui__alloc(ctx, sizeof(float) * 2 * RUI_ICON_POINT_POOL);
-    ctx->icon_raster_pts = rui__alloc(ctx, sizeof(rui_pt) * RUI_ICON_RASTER_PTS);
-    ctx->icon_raster_counts = rui__alloc(ctx, sizeof(int) * RUI_ICON_RASTER_POLYS);
-    ok = ok && ctx->icons && ctx->icon_subs && ctx->icon_pts && ctx->icon_raster_pts && ctx->icon_raster_counts;
+    /* the application icon store (~300 KiB) is allocated by the first rui_icon_svg call */
     ctx->cmds = rui__alloc(ctx, sizeof(rui_draw_cmd) * cfg.max_cmds);
     ok = ok && ctx->verts && ctx->cmds;
     ctx->states = rui__alloc(ctx, sizeof(rui_state) * cfg.state_slots);
@@ -110,6 +105,7 @@ rui_ctx *rui_create(const rui_config *in) {
 
     for (uint32_t i = 0; i < RUI_GLYPH_LOOKUP; i++) ctx->glyph_lookup[i].codepoint = 0xFFFFFFFFu;
     ctx->theme = rui_theme_dark();
+    rui__styles_derive(ctx);
     ctx->scale = 1;
     ctx->window_focused = true;
     ctx->wake_in = -1;
@@ -551,6 +547,10 @@ void rui_box_begin(rui_ctx *ctx, rui_id id, const rui_box *b) {
     n->gap = b->gap;
     n->pad[0] = b->pad_t; n->pad[1] = b->pad_r; n->pad[2] = b->pad_b; n->pad[3] = b->pad_l;
     n->bg = b->bg; n->border = b->border; n->border_w = b->border_w; n->radius = b->radius;
+    n->shadow = b->shadow; n->shadow_blur = b->shadow_blur; n->shadow_y = b->shadow_y;
+    if ((b->flags & RUI_BOX_SHADOW) && !n->shadow.a) { /* theme default */
+        n->shadow = ctx->theme.color[RUI_C_SHADOW]; n->shadow_blur = 14; n->shadow_y = 4;
+    }
     n->flags = b->flags;
     if (n->flags & RUI_BOX_SCROLL) n->flags |= RUI_BOX_CLIP;
     if (n->flags & RUI_BOX_FLOATING) { n->anchor.x = b->anchor_x; n->anchor.y = b->anchor_y; }
@@ -589,7 +589,12 @@ bool rui_get_rect(const rui_ctx *ctx, rui_id id, rui_rect *out) {
 }
 
 /* ---- theme ---------------------------------------------------------------------------------------------------- */
-void rui_set_theme(rui_ctx *ctx, const rui_theme *t) { if (t) { ctx->theme = *t; ctx->invalidated = true; } }
+void rui_set_theme(rui_ctx *ctx, const rui_theme *t) {
+    if (!t) return;
+    ctx->theme = *t;
+    rui__styles_derive(ctx);
+    ctx->invalidated = true;
+}
 const rui_theme *rui_get_theme(const rui_ctx *ctx) { return &ctx->theme; }
 
 /* ---- frame ---------------------------------------------------------------------------------------------------- */
@@ -614,6 +619,7 @@ void rui_begin_frame(rui_ctx *ctx, float width, float height, float scale, doubl
     ctx->id_depth = 0;
     ctx->popup_layer = 0;
     ctx->popup_save_n = 0;
+    ctx->style_depth = 0;
     ctx->list_depth = 0;
     ctx->caret_valid = false;
     ctx->cursor = RUI_CURSOR_DEFAULT;

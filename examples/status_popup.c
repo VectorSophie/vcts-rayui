@@ -284,10 +284,10 @@ int main(int argc, char **argv) {
     rui_font strong = rui_font_add_file(ctx, RAYUI_FONT_DIR "/MonaSans-SemiBold.ttf", 0);
     rui_font mono = rui_font_add_file(ctx, RAYUI_FONT_DIR "/MartianMono-Regular.ttf", 0);
     rui_font cjk = rui_font_add_file(ctx, RAYUI_FONT_DIR "/Pretendard-Regular.otf", 0);
-    if (body < 0 || strong < 0 || mono < 0) { fprintf(stderr, "fonts missing in %s\n", RAYUI_FONT_DIR); return 1; }
+    if (body == RUI_NO_FONT || strong == RUI_NO_FONT || mono == RUI_NO_FONT) { fprintf(stderr, "fonts missing in %s\n", RAYUI_FONT_DIR); return 1; }
     rui_font sys = rui_font_add_system_fallback(ctx); /* kanji/hanzi: Pretendard covers Hangul and kana only */
-    if (cjk >= 0 && sys >= 0) rui_font_set_fallback(ctx, cjk, sys);
-    if (cjk < 0) cjk = sys;
+    if (cjk != RUI_NO_FONT && sys != RUI_NO_FONT) rui_font_set_fallback(ctx, cjk, sys);
+    if (cjk == RUI_NO_FONT) cjk = sys;
     rui_font_set_fallback(ctx, body, cjk); rui_font_set_fallback(ctx, strong, cjk); rui_font_set_fallback(ctx, mono, cjk);
     rui_theme th = rui_theme_dark();
     th.font[RUI_F_BODY] = body; th.font[RUI_F_STRONG] = strong; th.font[RUI_F_MONO] = mono; th.font[RUI_F_DISPLAY] = strong;

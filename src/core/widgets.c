@@ -1,19 +1,11 @@
-/* Widgets: compositions of boxes, text and sprites that read only theme tokens. */
+/* Widgets: compositions of boxes, text and sprites. Every colour and size comes from a rui_style (style.c), so an
+ * application restyles a widget without touching this file. */
 #include "internal.h"
 
 static rui_color mix(rui_color a, rui_color b, float t) {
     t = RUI_CLAMP(t, 0.0f, 1.0f);
     rui_color c = { (uint8_t)(a.r + (b.r - a.r) * t), (uint8_t)(a.g + (b.g - a.g) * t), (uint8_t)(a.b + (b.b - a.b) * t),
                     (uint8_t)(a.a + (b.a - a.a) * t) };
-    return c;
-}
-
-/* overlay `o` (with alpha) on an opaque-or-not base, scaled by t */
-static rui_color over(rui_color base, rui_color o, float t) {
-    float a = (float)o.a / 255.0f * RUI_CLAMP(t, 0.0f, 1.0f);
-    if (base.a == 0) { rui_color c = o; c.a = (uint8_t)(a * 255.0f); return c; }
-    rui_color c = { (uint8_t)(base.r + (o.r - base.r) * a), (uint8_t)(base.g + (o.g - base.g) * a),
-                    (uint8_t)(base.b + (o.b - base.b) * a), base.a };
     return c;
 }
 
@@ -29,6 +21,19 @@ static rui_node *last_node(rui_ctx *ctx) { return ctx->node_count ? &ctx->nodes[
 static rui_node *open_node(rui_ctx *ctx) {
     rui_node *p = rui__current_parent(ctx);
     return p;
+}
+
+static const rui_style *sty(const rui_ctx *ctx, rui_style_id id, const rui_style *override) {
+    return override ? override : rui_get_style(ctx, id);
+}
+
+/* text in a widget, in the style's font */
+static void text_st(rui_ctx *ctx, const char *str, const rui_style *st, rui_color color, rui_size w, int overflow, int align) {
+    rui_text_style ts;
+    memset(&ts, 0, sizeof ts);
+    ts.role = (rui_font_role)st->font_role; ts.font = st->font; ts.size = st->font_size; ts.tracking = st->tracking;
+    ts.color = color; ts.w = w; ts.overflow = (uint8_t)overflow; ts.align = (uint8_t)align;
+    rui_text(ctx, str, &ts);
 }
 
 static void text_in(rui_ctx *ctx, const char *s, int role, float size, rui_color color, rui_size w, int overflow, int align) {
@@ -61,6 +66,8 @@ bool rui_button_ex(rui_ctx *ctx, const char *label, const rui_button_opts *opts)
     rui_button_opts def;
     memset(&def, 0, sizeof def);
     if (!opts) opts = &def;
+    static const rui_style_id ids[] = { RUI_STYLE_BUTTON, RUI_STYLE_BUTTON_PRIMARY, RUI_STYLE_BUTTON_GHOST, RUI_STYLE_BUTTON_DANGER };
+    const rui_style *ss = sty(ctx, ids[opts->kind < 4 ? opts->kind : 0], opts->style);
     const char *disp; size_t dlen;
     rui_id id = rui__label_id(ctx, label, &disp, &dlen);
     rui_state *st = rui__state(ctx, id);
@@ -73,53 +80,29 @@ bool rui_button_ex(rui_ctx *ctx, const char *label, const rui_button_opts *opts)
         st->act = rui__anim(ctx, st->act, in.held ? 1.0f : 0.0f);
         hot = st->hot; act = st->act;
     }
-    const rui_color *c = tok(ctx);
-    rui_color bg = c[RUI_C_RAISED], fg = c[RUI_C_TEXT], border = c[RUI_C_BORDER_STRONG];
-    switch (opts->kind) {
-    case RUI_BUTTON_PRIMARY:
-        bg = c[RUI_C_ACCENT]; fg = c[RUI_C_ACCENT_TEXT]; border = (rui_color){ 0, 0, 0, 0 };
-        bg = mix(bg, (rui_color){ 255, 255, 255, 255 }, 0.10f * hot);
-        bg = mix(bg, (rui_color){ 0, 0, 0, 255 }, 0.12f * act);
-        break;
-    case RUI_BUTTON_GHOST:
-        bg = over((rui_color){ 0, 0, 0, 0 }, c[RUI_C_HOVER], opts->selected ? 1.6f : hot);
-        if (opts->selected) bg = over(bg, c[RUI_C_HOVER], hot);
-        if (act > 0) bg = over(bg, c[RUI_C_PRESSED], act);
-        border = (rui_color){ 0, 0, 0, 0 };
-        fg = c[RUI_C_TEXT];
-        break;
-    case RUI_BUTTON_DANGER:
-        fg = c[RUI_C_CRIT];
-        bg = over(bg, c[RUI_C_HOVER], hot);
-        bg = over(bg, c[RUI_C_PRESSED], act);
-        break;
-    default:
-        bg = over(bg, c[RUI_C_HOVER], hot);
-        bg = over(bg, c[RUI_C_PRESSED], act);
-        break;
-    }
-    if (opts->disabled) { fg = c[RUI_C_TEXT_FAINT]; bg.a = (uint8_t)(bg.a / 2); }
-
+    rui_colors col = rui__style_colors(ss, hot, act, opts->selected, opts->disabled);
+    float icon = ss->icon_size > 0 ? ss->icon_size : ctx->theme.icon_size;
+    float height = ss->height > 0 ? ss->height : ctx->theme.control_height;
     bool icon_only = dlen == 0 && opts->icon;
     rui_box b;
     memset(&b, 0, sizeof b);
     b.dir = RUI_ROW;
     b.w = opts->w.kind ? opts->w : rui_fit();
-    b.h = rui_fixed(ctx->theme.control_height);
-    /* ghost buttons are navigation rows: start-aligned; the others centre their content */
-    b.align_main = opts->kind == RUI_BUTTON_GHOST && !icon_only ? RUI_ALIGN_START : RUI_ALIGN_CENTER;
+    b.h = rui_fixed(height);
+    b.align_main = icon_only ? RUI_ALIGN_CENTER : ss->align;
     b.align_cross = RUI_ALIGN_CENTER;
-    b.gap = 8;
-    b.pad_l = b.pad_r = icon_only ? (ctx->theme.control_height - ctx->theme.icon_size) * 0.5f : 12.0f;
-    if (opts->icon && !icon_only) b.pad_l = 9;
-    b.bg = bg; b.border = border; b.border_w = border.a ? 1.0f : 0.0f;
-    b.radius = ctx->theme.radius;
+    b.gap = ss->gap;
+    b.pad_l = b.pad_r = icon_only ? (height - icon) * 0.5f : ss->pad_x;
+    if (opts->icon && !icon_only) b.pad_l = RUI_MAX(0.0f, ss->pad_x - 3);
+    b.pad_t = b.pad_b = ss->pad_y;
+    b.bg = col.bg; b.border = col.border; b.border_w = col.border.a ? ss->border_w : 0.0f;
+    b.radius = ss->radius;
     b.flags = opts->disabled ? 0 : (RUI_BOX_HIT | RUI_BOX_FOCUSABLE);
     rui_box_begin(ctx, id, &b);
     rui_node *n = open_node(ctx);
-    if (n) { n->role = RUI_ROLE_BUTTON; n->label = display_copy(ctx, disp, dlen); n->disabled = opts->disabled; }
-    if (opts->icon) rui_icon(ctx, opts->icon, 0, fg);
-    if (dlen) text_in(ctx, n ? n->label : "", RUI_F_STRONG, 0, fg, rui_fit(), RUI_TEXT_ELIDE, RUI_ALIGN_CENTER);
+    if (n) { n->role = RUI_ROLE_BUTTON; n->label = display_copy(ctx, disp, dlen); n->disabled = opts->disabled; n->checked = opts->selected; }
+    if (opts->icon) rui_icon(ctx, opts->icon, icon, col.fg);
+    if (dlen) text_st(ctx, n ? n->label : "", ss, col.fg, rui_fit(), RUI_TEXT_ELIDE, RUI_ALIGN_CENTER);
     rui_box_end(ctx);
     return in.activated && !opts->disabled;
 }
@@ -140,11 +123,12 @@ static bool row_control(rui_ctx *ctx, const char *label, bool *value, bool is_sw
         st->t = rui__anim(ctx, st->t, t);
         hot = st->hot; t = st->t;
     }
-    const rui_color *c = tok(ctx);
+    const rui_style *ss = rui_get_style(ctx, is_switch ? RUI_STYLE_TOGGLE : RUI_STYLE_CHECKBOX);
+    rui_colors off = rui__style_colors(ss, hot, 0, false, false);
     rui_box b;
     memset(&b, 0, sizeof b);
     b.dir = RUI_ROW; b.w = rui_grow(1); b.h = rui_fixed(ctx->theme.control_height);
-    b.align_cross = RUI_ALIGN_CENTER; b.gap = 10; b.radius = ctx->theme.radius;
+    b.align_cross = RUI_ALIGN_CENTER; b.gap = ss->gap; b.radius = ctx->theme.radius;
     b.pad_l = 2; b.pad_r = 2;
     b.flags = RUI_BOX_HIT | RUI_BOX_FOCUSABLE;
     rui_box_begin(ctx, id, &b);
@@ -152,31 +136,33 @@ static bool row_control(rui_ctx *ctx, const char *label, bool *value, bool is_sw
     const char *lab = display_copy(ctx, disp, dlen);
     if (n) { n->role = is_switch ? RUI_ROLE_TOGGLE : RUI_ROLE_CHECKBOX; n->label = lab; n->checked = on; }
     if (!is_switch) {
+        float sz = ss->height > 0 ? ss->height : 16;
         rui_box cb;
         memset(&cb, 0, sizeof cb);
-        cb.w = rui_fixed(16); cb.h = rui_fixed(16); cb.radius = 4;
+        cb.w = rui_fixed(sz); cb.h = rui_fixed(sz); cb.radius = ss->radius;
         cb.align_main = RUI_ALIGN_CENTER; cb.align_cross = RUI_ALIGN_CENTER;
-        cb.bg = on ? c[RUI_C_ACCENT] : over(c[RUI_C_SURFACE_ALT], c[RUI_C_HOVER], hot);
-        cb.border = on ? (rui_color){ 0, 0, 0, 0 } : c[RUI_C_BORDER_STRONG]; cb.border_w = 1;
+        cb.bg = on ? ss->accent.bg : off.bg;
+        cb.border = on ? ss->accent.border : off.border; cb.border_w = ss->border_w;
         rui_box_begin(ctx, 0, &cb);
-        if (on) rui_icon(ctx, RUI_ICON_CHECK, 14, c[RUI_C_ACCENT_TEXT]);
+        if (on) rui_icon(ctx, RUI_ICON_CHECK, ss->icon_size > 0 ? ss->icon_size : sz - 2, ss->accent.fg);
         rui_box_end(ctx);
     }
     text_in(ctx, lab, RUI_F_BODY, 0, (rui_color){ 0, 0, 0, 0 }, rui_grow(1), RUI_TEXT_ELIDE, RUI_ALIGN_START);
     if (is_switch) {
-        const float tw = 30, th = 18, knob = 14;
+        const float th = ss->height > 0 ? ss->height : 18, inset = ss->pad_x, knob = ss->icon_size > 0 ? ss->icon_size : th - 4;
+        const float tw = th * 1.6667f;
         rui_box tr;
         memset(&tr, 0, sizeof tr);
-        tr.dir = RUI_ROW; tr.w = rui_fixed(tw); tr.h = rui_fixed(th); tr.radius = th * 0.5f;
-        tr.align_cross = RUI_ALIGN_CENTER; tr.pad_l = 2; tr.pad_r = 2;
-        tr.bg = mix(over(c[RUI_C_RAISED], c[RUI_C_HOVER], hot), c[RUI_C_ACCENT], t);
-        tr.border = mix(c[RUI_C_BORDER_STRONG], c[RUI_C_ACCENT], t); tr.border_w = 1;
+        tr.dir = RUI_ROW; tr.w = rui_fixed(tw); tr.h = rui_fixed(th); tr.radius = ss->radius;
+        tr.align_cross = RUI_ALIGN_CENTER; tr.pad_l = inset; tr.pad_r = inset;
+        tr.bg = mix(off.bg, ss->accent.bg, t);
+        tr.border = mix(off.border, ss->accent.border, t); tr.border_w = ss->border_w;
         rui_box_begin(ctx, 0, &tr);
-        rui_spacer(ctx, rui_fixed((tw - 4 - knob) * t), rui_fixed(1));
+        rui_spacer(ctx, rui_fixed((tw - 2 * inset - knob) * t), rui_fixed(1));
         rui_box kb;
         memset(&kb, 0, sizeof kb);
         kb.w = rui_fixed(knob); kb.h = rui_fixed(knob); kb.radius = knob * 0.5f;
-        kb.bg = mix(c[RUI_C_TEXT_MUTED], (rui_color){ 255, 255, 255, 255 }, t);
+        kb.bg = mix(off.fg, ss->accent.fg, t);
         rui_box_begin(ctx, 0, &kb);
         rui_box_end(ctx);
         rui_box_end(ctx);
@@ -191,7 +177,7 @@ bool rui_checkbox(rui_ctx *ctx, const char *label, bool *value) { return row_con
 /* ---- segmented control ------------------------------------------------------------------------------------- */
 bool rui_segmented(rui_ctx *ctx, const char *id_label, const char *const *labels, int n, int *selected) {
     rui_id id = rui__label_id(ctx, id_label, NULL, NULL);
-    const rui_color *c = tok(ctx);
+    const rui_style *gs = rui_get_style(ctx, RUI_STYLE_SEGMENTED), *ss = rui_get_style(ctx, RUI_STYLE_SEGMENT);
     bool changed = false;
     int sel = selected ? *selected : 0;
     if (ctx->focused == id && n > 0) {
@@ -200,11 +186,11 @@ bool rui_segmented(rui_ctx *ctx, const char *id_label, const char *const *labels
     }
     rui_box b;
     memset(&b, 0, sizeof b);
-    b.dir = RUI_ROW; b.h = rui_fixed(ctx->theme.control_height - 2); b.pad_l = b.pad_r = b.pad_t = b.pad_b = 2; b.gap = 2;
-    b.bg = c[RUI_C_SURFACE_ALT]; b.radius = ctx->theme.radius + 1; b.border = c[RUI_C_BORDER]; b.border_w = 1;
+    b.dir = RUI_ROW; b.h = rui_fixed(gs->height > 0 ? gs->height : ctx->theme.control_height - 2);
+    b.pad_l = b.pad_r = gs->pad_x; b.pad_t = b.pad_b = gs->pad_y; b.gap = gs->gap;
+    b.bg = gs->normal.bg; b.radius = gs->radius; b.border = gs->normal.border; b.border_w = gs->border_w;
     b.flags = RUI_BOX_FOCUSABLE;
-    rui_state *gst = rui__state(ctx, id);
-    (void)gst;
+    rui__state(ctx, id);
     rui_box_begin(ctx, id, &b);
     rui_push_id(ctx, id);
     for (int i = 0; i < n; i++) {
@@ -215,18 +201,20 @@ bool rui_segmented(rui_ctx *ctx, const char *id_label, const char *const *labels
         float hot = 0;
         if (st) { st->hot = rui__anim(ctx, st->hot, in.hovered ? 1.0f : 0.0f); hot = st->hot; }
         bool on = sel == i;
+        rui_colors col = rui__style_colors(ss, on ? 0 : hot, 0, on, false);
         rui_box sb;
         memset(&sb, 0, sizeof sb);
-        sb.dir = RUI_ROW; sb.h = rui_grow(1); sb.pad_l = sb.pad_r = 10; sb.align_cross = RUI_ALIGN_CENTER;
-        sb.radius = ctx->theme.radius;
-        sb.bg = on ? c[RUI_C_RAISED] : over((rui_color){ 0, 0, 0, 0 }, c[RUI_C_HOVER], hot);
-        if (on) { sb.border = c[RUI_C_BORDER_STRONG]; sb.border_w = 1; }
+        sb.dir = RUI_ROW; sb.h = rui_grow(1); sb.pad_l = sb.pad_r = ss->pad_x; sb.align_cross = RUI_ALIGN_CENTER;
+        sb.align_main = ss->align;
+        sb.radius = ss->radius;
+        sb.bg = col.bg; sb.border = col.border; sb.border_w = col.border.a ? ss->border_w : 0;
         sb.flags = RUI_BOX_HIT;
         rui_box_begin(ctx, sid, &sb);
         rui_node *nd = open_node(ctx);
         if (nd) { nd->role = RUI_ROLE_BUTTON; nd->label = labels[i]; nd->checked = on; }
-        text_in(ctx, labels[i], on ? RUI_F_STRONG : RUI_F_BODY, ctx->theme.small_size + 0.5f,
-                on ? c[RUI_C_TEXT] : c[RUI_C_TEXT_MUTED], rui_fit(), RUI_TEXT_CLIP, RUI_ALIGN_CENTER);
+        rui_style ts = *ss;
+        if (on) ts.font_role = RUI_F_STRONG;
+        text_st(ctx, labels[i], &ts, col.fg, rui_fit(), RUI_TEXT_CLIP, RUI_ALIGN_CENTER);
         rui_box_end(ctx);
     }
     rui_pop_id(ctx);
@@ -237,21 +225,25 @@ bool rui_segmented(rui_ctx *ctx, const char *id_label, const char *const *labels
 
 /* ---- static decorations --------------------------------------------------------------------------------------- */
 void rui_separator(rui_ctx *ctx) {
+    const rui_style *ss = rui_get_style(ctx, RUI_STYLE_SEPARATOR);
     rui_box b;
     memset(&b, 0, sizeof b);
     b.w = rui_grow(1);
-    b.h = rui_fixed(1.0f / ctx->scale); /* exactly one physical pixel at any scale */
-    b.bg = tok(ctx)[RUI_C_BORDER];
+    b.h = rui_fixed(ss->height > 0 ? ss->height : 1.0f / ctx->scale); /* default: exactly one physical pixel */
+    b.bg = ss->normal.bg;
     rui_box_begin(ctx, 0, &b);
     rui_box_end(ctx);
 }
 
 void rui_section(rui_ctx *ctx, const char *label) {
+    const rui_style *ss = rui_get_style(ctx, RUI_STYLE_SECTION);
     rui_box b;
     memset(&b, 0, sizeof b);
-    b.w = rui_grow(1); b.h = rui_fit(); b.pad_t = 10; b.pad_b = 4; b.pad_l = 2;
+    b.w = rui_grow(1); b.h = rui_fit(); b.pad_t = ss->gap; b.pad_b = ss->pad_y; b.pad_l = ss->pad_x;
     rui_box_begin(ctx, 0, &b);
-    text_in(ctx, label, RUI_F_STRONG, ctx->theme.small_size, tok(ctx)[RUI_C_TEXT_FAINT], rui_grow(1), RUI_TEXT_ELIDE, RUI_ALIGN_START);
+    rui_style ts = *ss;
+    if (ts.font_size <= 0) ts.font_size = ctx->theme.small_size;
+    text_st(ctx, label, &ts, ss->normal.fg, rui_grow(1), RUI_TEXT_ELIDE, RUI_ALIGN_START);
     rui_box_end(ctx);
 }
 
@@ -300,30 +292,33 @@ void rui_status_label(rui_ctx *ctx, rui_status s, const char *label) {
 }
 
 void rui_badge(rui_ctx *ctx, const char *text, rui_status s) {
+    const rui_style *ss = rui_get_style(ctx, RUI_STYLE_BADGE);
     rui_color col = rui_status_color(ctx, s), bg = col;
-    bg.a = 38;
+    bg.a = ss->normal.bg.a;
     rui_box b;
     memset(&b, 0, sizeof b);
     b.dir = RUI_ROW; b.align_cross = RUI_ALIGN_CENTER;
-    b.pad_l = b.pad_r = 6; b.h = rui_fixed(ctx->theme.small_size + 7);
-    b.bg = bg; b.radius = 4;
+    b.pad_l = b.pad_r = ss->pad_x; b.h = rui_fixed(ss->height > 0 ? ss->height : ctx->theme.small_size + 7);
+    b.bg = bg; b.radius = ss->radius;
+    if (ss->border_w > 0) { b.border = col; b.border_w = ss->border_w; }
     rui_box_begin(ctx, 0, &b);
-    text_in(ctx, text, RUI_F_STRONG, ctx->theme.small_size, col, rui_fit(), RUI_TEXT_CLIP, RUI_ALIGN_START);
+    text_st(ctx, text, ss, col, rui_fit(), RUI_TEXT_CLIP, RUI_ALIGN_START);
     rui_box_end(ctx);
 }
 
 void rui_progress(rui_ctx *ctx, float value) {
-    const rui_color *c = tok(ctx);
+    const rui_style *ss = rui_get_style(ctx, RUI_STYLE_PROGRESS);
     rui_box tr;
     memset(&tr, 0, sizeof tr);
-    tr.dir = RUI_ROW; tr.w = rui_grow(1); tr.h = rui_fixed(4); tr.radius = 2; tr.bg = c[RUI_C_SURFACE_ALT];
+    tr.dir = RUI_ROW; tr.w = rui_grow(1); tr.h = rui_fixed(ss->height > 0 ? ss->height : 4); tr.radius = ss->radius;
+    tr.bg = ss->normal.bg;
     tr.flags = RUI_BOX_CLIP;
     rui_box_begin(ctx, 0, &tr);
     rui_node *n = open_node(ctx);
     if (n) { n->role = RUI_ROLE_PROGRESS; n->label = ""; }
     rui_box f;
     memset(&f, 0, sizeof f);
-    f.h = rui_grow(1); f.radius = 2; f.bg = c[RUI_C_ACCENT];
+    f.h = rui_grow(1); f.radius = ss->radius; f.bg = ss->accent.bg;
     if (value >= 0) {
         f.w = rui_pct(RUI_CLAMP(value, 0.0f, 1.0f));
     } else {
@@ -370,7 +365,8 @@ void rui_list_begin(rui_ctx *ctx, const char *id_label, const rui_list_opts *opt
     rui_id id = rui__label_id(ctx, id_label, NULL, NULL);
     rui_state *st = rui__state(ctx, id);
     int count = opts && opts->count > 0 ? opts->count : 0;
-    float rh = opts && opts->row_height > 0 ? opts->row_height : ctx->theme.row_height;
+    const rui_style *rs = opts && opts->row_style ? opts->row_style : rui_get_style(ctx, RUI_STYLE_LIST_ROW);
+    float rh = opts && opts->row_height > 0 ? opts->row_height : (rs->height > 0 ? rs->height : ctx->theme.row_height);
     int *sel = opts ? opts->selected : NULL;
 
     if (st && ctx->focused == id && sel && count > 0) {
@@ -416,6 +412,7 @@ void rui_list_begin(rui_ctx *ctx, const char *id_label, const rui_list_opts *opt
         ctx->lists[ctx->list_depth].id = id; ctx->lists[ctx->list_depth].row_h = rh;
         ctx->lists[ctx->list_depth].selected = sel; ctx->lists[ctx->list_depth].count = count;
         ctx->lists[ctx->list_depth].first = f; ctx->lists[ctx->list_depth].last = l;
+        ctx->lists[ctx->list_depth].row_style = opts ? opts->row_style : NULL;
     }
     ctx->list_depth++;
     if (first) *first = f;
@@ -436,16 +433,17 @@ rui_interaction rui_list_row_begin(rui_ctx *ctx, int index) {
         ctx->focus_visible = false;
     }
     bool selected = L->selected && *L->selected == index;
-    const rui_color *c = tok(ctx);
+    const rui_style *ss = L->row_style ? L->row_style : rui_get_style(ctx, RUI_STYLE_LIST_ROW);
     float hot = 0;
     if (st) { st->hot = rui__anim(ctx, st->hot, in.hovered ? 1.0f : 0.0f); hot = st->hot; }
+    rui_colors col = rui__style_colors(ss, selected ? 0 : hot, 0, selected, false);
     rui_box b;
     memset(&b, 0, sizeof b);
     b.dir = RUI_ROW; b.w = rui_grow(1); b.h = rui_fixed(L->row_h);
-    b.align_cross = RUI_ALIGN_CENTER; b.gap = 10;
-    b.pad_l = ctx->theme.pad + 2; b.pad_r = ctx->theme.pad + 2;
-    b.bg = selected ? c[RUI_C_SELECTED] : over((rui_color){ 0, 0, 0, 0 }, c[RUI_C_HOVER], hot);
-    if (selected && ctx->focused == L->id && ctx->focus_visible) { b.border = c[RUI_C_FOCUS]; b.border_w = 1; }
+    b.align_cross = RUI_ALIGN_CENTER; b.gap = ss->gap;
+    b.pad_l = b.pad_r = ss->pad_x;
+    b.bg = col.bg; b.radius = ss->radius;
+    if (selected && ctx->focused == L->id && ctx->focus_visible && ss->border_w > 0) { b.border = col.border; b.border_w = ss->border_w; }
     b.flags = RUI_BOX_HIT;
     rui_box_begin(ctx, id, &b);
     rui_node *n = open_node(ctx);
@@ -511,12 +509,14 @@ bool rui_popup_begin(rui_ctx *ctx, const char *id_label, rui_size w) {
     b.dir = RUI_COL;
     b.w = w.kind ? w : rui_fit();
     b.h = rui_fit();
-    b.pad_t = b.pad_b = b.pad_l = b.pad_r = 4;
-    b.gap = 1;
-    b.bg = tok(ctx)[RUI_C_SURFACE];
-    b.border = tok(ctx)[RUI_C_BORDER_STRONG]; b.border_w = 1;
-    b.radius = ctx->theme.radius_panel;
-    b.flags = RUI_BOX_FLOATING | RUI_BOX_SHADOW | RUI_BOX_CLIP;
+    const rui_style *ps = rui_get_style(ctx, RUI_STYLE_POPUP);
+    b.pad_t = b.pad_b = ps->pad_y; b.pad_l = b.pad_r = ps->pad_x;
+    b.gap = ps->gap;
+    b.bg = ps->normal.bg;
+    b.border = ps->normal.border; b.border_w = ps->border_w;
+    b.radius = ps->radius;
+    b.flags = RUI_BOX_FLOATING | RUI_BOX_CLIP;
+    b.shadow = ps->shadow; b.shadow_blur = ps->shadow_blur; b.shadow_y = ps->shadow_y;
     rui_box_begin(ctx, id, &b);
     rui_node *n = open_node(ctx);
     if (n && n->id == id) {
@@ -553,12 +553,14 @@ static bool menu_row(rui_ctx *ctx, const char *label, const char *shortcut, bool
     float hot = 0;
     bool lit = in.hovered || (in.focused && ctx->focus_visible);
     if (st) { st->hot = rui__anim(ctx, st->hot, lit ? 1.0f : 0.0f); hot = st->hot; }
-    const rui_color *c = tok(ctx);
+    const rui_style *ss = rui_get_style(ctx, RUI_STYLE_MENU_ITEM);
+    rui_colors col = rui__style_colors(ss, hot, 0, false, false);
+    float isz = ss->icon_size > 0 ? ss->icon_size : 14;
     rui_box b;
     memset(&b, 0, sizeof b);
-    b.dir = RUI_ROW; b.w = rui_grow(1); b.h = rui_fixed(ctx->theme.row_height - 4);
-    b.align_cross = RUI_ALIGN_CENTER; b.gap = 8; b.pad_l = 8; b.pad_r = 10; b.radius = ctx->theme.radius;
-    b.bg = over((rui_color){ 0, 0, 0, 0 }, c[RUI_C_HOVER], hot);
+    b.dir = RUI_ROW; b.w = rui_grow(1); b.h = rui_fixed(ss->height > 0 ? ss->height : ctx->theme.row_height - 4);
+    b.align_cross = RUI_ALIGN_CENTER; b.gap = ss->gap; b.pad_l = ss->pad_x; b.pad_r = ss->pad_x + 2; b.radius = ss->radius;
+    b.bg = col.bg;
     b.flags = RUI_BOX_HIT | RUI_BOX_FOCUSABLE;
     rui_box_begin(ctx, id, &b);
     rui_node *n = open_node(ctx);
@@ -567,14 +569,17 @@ static bool menu_row(rui_ctx *ctx, const char *label, const char *shortcut, bool
     if (check) {
         rui_box slot;
         memset(&slot, 0, sizeof slot);
-        slot.w = rui_fixed(14); slot.h = rui_fixed(14); slot.align_main = slot.align_cross = RUI_ALIGN_CENTER;
+        slot.w = rui_fixed(isz); slot.h = rui_fixed(isz); slot.align_main = slot.align_cross = RUI_ALIGN_CENTER;
         rui_box_begin(ctx, 0, &slot);
-        if (*check) rui_icon(ctx, RUI_ICON_CHECK, 14, c[RUI_C_TEXT]);
+        if (*check) rui_icon(ctx, RUI_ICON_CHECK, isz, col.fg);
         rui_box_end(ctx);
     }
-    text_in(ctx, lab, RUI_F_BODY, 0, (rui_color){ 0, 0, 0, 0 }, rui_grow(1), RUI_TEXT_ELIDE, RUI_ALIGN_START);
-    if (shortcut && *shortcut)
-        text_in(ctx, shortcut, RUI_F_BODY, ctx->theme.small_size, c[RUI_C_TEXT_FAINT], rui_fit(), RUI_TEXT_CLIP, RUI_ALIGN_END);
+    text_st(ctx, lab, ss, col.fg, rui_grow(1), RUI_TEXT_ELIDE, RUI_ALIGN_START);
+    if (shortcut && *shortcut) {
+        rui_style sc = *ss;
+        sc.font_size = ctx->theme.small_size;
+        text_st(ctx, shortcut, &sc, ss->accent.fg.a ? ss->accent.fg : ctx->theme.color[RUI_C_TEXT_FAINT], rui_fit(), RUI_TEXT_CLIP, RUI_ALIGN_END);
+    }
     rui_box_end(ctx);
     if (in.activated) {
         if (check) *check = !*check;

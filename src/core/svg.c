@@ -294,8 +294,22 @@ static void element(svg_state *s, const char *tag, size_t tlen, const char *el, 
 #undef TAG
 }
 
+static bool icon_store(rui_ctx *ctx) {
+    if (ctx->icons) return true;
+    ctx->icons = rui__alloc(ctx, sizeof(rui_custom_icon) * RUI_MAX_CUSTOM_ICONS);
+    ctx->icon_subs = rui__alloc(ctx, sizeof(rui_icon_subpath) * RUI_ICON_SUBPATH_POOL);
+    ctx->icon_pts = rui__alloc(ctx, sizeof(float) * 2 * RUI_ICON_POINT_POOL);
+    ctx->icon_raster_pts = rui__alloc(ctx, sizeof(rui_pt) * RUI_ICON_RASTER_PTS);
+    ctx->icon_raster_counts = rui__alloc(ctx, sizeof(int) * RUI_ICON_RASTER_POLYS);
+    if (ctx->icons && ctx->icon_subs && ctx->icon_pts && ctx->icon_raster_pts && ctx->icon_raster_counts) return true;
+    rui__free(ctx, ctx->icons); rui__free(ctx, ctx->icon_subs); rui__free(ctx, ctx->icon_pts);
+    rui__free(ctx, ctx->icon_raster_pts); rui__free(ctx, ctx->icon_raster_counts);
+    ctx->icons = NULL; ctx->icon_subs = NULL; ctx->icon_pts = NULL; ctx->icon_raster_pts = NULL; ctx->icon_raster_counts = NULL;
+    return false;
+}
+
 int rui_icon_svg(rui_ctx *ctx, const char *svg, float stroke_width) {
-    if (!ctx || !svg || ctx->icon_count >= RUI_MAX_CUSTOM_ICONS) return -1;
+    if (!ctx || !svg || !icon_store(ctx) || ctx->icon_count >= RUI_MAX_CUSTOM_ICONS) return -1;
     const char *root = strstr(svg, "<svg");
     if (!root) return -1;
     const char *root_end = strchr(root, '>');

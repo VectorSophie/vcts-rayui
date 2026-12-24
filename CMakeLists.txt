@@ -64,7 +64,7 @@ endfunction()
 # ---- core: renderer-independent, no I/O except optional font file reads -------------------------------------------
 add_library(vcts_rayui_core STATIC
   src/core/core.c src/core/text.c src/core/atlas.c src/core/raster.c src/core/icons.c src/core/layout.c
-  src/core/emit.c src/core/theme.c src/core/widgets.c src/core/input_widget.c src/core/svg.c)
+  src/core/emit.c src/core/theme.c src/core/widgets.c src/core/input_widget.c src/core/svg.c src/core/style.c)
 target_include_directories(vcts_rayui_core PUBLIC include PRIVATE src/core)
 target_include_directories(vcts_rayui_core SYSTEM PRIVATE ${RAYUI_STB_DIR}) # fetched code: no diagnostics
 if(NOT MSVC)

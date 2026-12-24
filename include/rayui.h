@@ -31,8 +31,8 @@ extern "C" {
 
 typedef struct rui_ctx rui_ctx;
 typedef uint32_t rui_id;          /* 0 is never a valid widget id */
-typedef int32_t rui_font;         /* font handle, RUI_NO_FONT if absent */
-#define RUI_NO_FONT (-1)
+typedef int32_t rui_font;         /* font handle; 0 (RUI_NO_FONT) means "none / use the default" */
+#define RUI_NO_FONT 0
 
 typedef struct { float x, y, w, h; } rui_rect;
 typedef struct { uint8_t r, g, b, a; } rui_color;
@@ -125,11 +125,49 @@ typedef struct {
     float     motion_ms;      /* transition length; 0 disables all animation */
 } rui_theme;
 
+/* Component styles. Tokens are the palette; a style is how one kind of component uses it. rui_set_theme derives
+ * every style from the theme's tokens (rui_style_default), after which any style can be replaced globally
+ * (rui_set_style), for a subtree (rui_push_style/rui_pop_style) or for one call (the `style` field of a widget's
+ * options). A zeroed field means "the theme's value" where noted. */
+typedef struct { rui_color bg, fg, border; } rui_colors; /* alpha 0: not drawn */
+
+typedef struct {
+    rui_colors normal, hover, active, selected, disabled;
+    rui_colors accent;      /* secondary part: switch track when on, checkbox fill, progress fill, scrollbar thumb */
+    float      radius, border_w;
+    float      pad_x, pad_y;
+    float      height;      /* fixed height of the control, 0: fit content */
+    float      gap;         /* between icon, label and other parts */
+    rui_font   font;        /* RUI_NO_FONT: the theme font for font_role */
+    uint8_t    font_role;
+    uint8_t    align;       /* rui_align of the content along the main axis */
+    float      font_size;   /* 0: theme text_size */
+    float      tracking;    /* letter spacing, em */
+    float      icon_size;   /* 0: theme icon_size */
+    float      shadow_blur, shadow_y; /* floating panels; 0 blur: no shadow */
+    rui_color  shadow;
+} rui_style;
+
+typedef enum {
+    RUI_STYLE_BUTTON, RUI_STYLE_BUTTON_PRIMARY, RUI_STYLE_BUTTON_GHOST, RUI_STYLE_BUTTON_DANGER,
+    RUI_STYLE_INPUT, RUI_STYLE_TOGGLE, RUI_STYLE_CHECKBOX, RUI_STYLE_SEGMENTED, RUI_STYLE_SEGMENT,
+    RUI_STYLE_LIST_ROW, RUI_STYLE_TABLE_HEADER, RUI_STYLE_TABLE_ROW, RUI_STYLE_POPUP, RUI_STYLE_MENU_ITEM,
+    RUI_STYLE_BADGE, RUI_STYLE_PROGRESS, RUI_STYLE_SCROLLBAR, RUI_STYLE_TOOLTIP, RUI_STYLE_LINK,
+    RUI_STYLE_DETAILS, RUI_STYLE_FOCUS, RUI_STYLE_SECTION, RUI_STYLE_SEPARATOR, RUI_STYLE_TAB,
+    RUI_STYLE_COUNT
+} rui_style_id;
+
 /* Presets are starting points. Fonts in a preset are RUI_NO_FONT; assign them after loading fonts. */
 rui_theme  rui_theme_dark(void);  /* neutral graphite, desktop-utility density */
 rui_theme  rui_theme_light(void);
-void       rui_set_theme(rui_ctx *ctx, const rui_theme *theme);
+void       rui_set_theme(rui_ctx *ctx, const rui_theme *theme); /* also re-derives every style */
 const rui_theme *rui_get_theme(const rui_ctx *ctx);
+
+rui_style        rui_style_default(const rui_theme *theme, rui_style_id id);
+void             rui_set_style(rui_ctx *ctx, rui_style_id id, const rui_style *style);
+const rui_style *rui_get_style(const rui_ctx *ctx, rui_style_id id); /* effective: innermost pushed, else global */
+void             rui_push_style(rui_ctx *ctx, rui_style_id id, const rui_style *style); /* copied; up to 32 deep */
+void             rui_pop_style(rui_ctx *ctx);
 
 /* ---------------------------------------------------------------------------------------------------------------- */
 /* Input. Push events as they arrive (any number per frame, in order); they are consumed by the next frame.         */
@@ -285,6 +323,8 @@ typedef struct {
     float     radius;
     uint32_t  flags;
     float     anchor_x, anchor_y; /* RUI_BOX_FLOATING: position in window units */
+    rui_color shadow;             /* drop shadow (alpha 0: none, or the theme shadow with RUI_BOX_SHADOW) */
+    float     shadow_blur, shadow_y;
 } rui_box;
 
 void     rui_box_begin(rui_ctx *ctx, rui_id id, const rui_box *box); /* id may be 0 for anonymous containers */
@@ -306,6 +346,9 @@ typedef enum { RUI_TEXT_ELIDE = 0, RUI_TEXT_WRAP, RUI_TEXT_CLIP } rui_text_overf
 
 typedef struct {
     rui_font_role role;
+    rui_font      font;   /* explicit font (any loaded family/weight); RUI_NO_FONT: the theme font for `role` */
+    float         tracking;    /* letter spacing, em (CSS letter-spacing) */
+    float         line_height; /* multiple of size; 0: theme line_height */
     float         size;   /* 0: theme text_size */
     rui_color     color;  /* alpha 0: theme RUI_C_TEXT */
     uint8_t       overflow;
@@ -383,6 +426,7 @@ typedef struct {
     rui_size      w;      /* default fit */
     bool          disabled;
     bool          selected; /* navigation rows: the current item */
+    const rui_style *style; /* NULL: the style for `kind` */
 } rui_button_opts;
 
 bool rui_button(rui_ctx *ctx, const char *label);
@@ -406,7 +450,7 @@ rui_color rui_status_color(const rui_ctx *ctx, rui_status status);
 void rui_progress(rui_ctx *ctx, float value);
 
 /* Single-line text input editing a caller-owned NUL-terminated UTF-8 buffer. Returns true when the text changed. */
-typedef struct { const char *placeholder; rui_size w; bool password; bool submit_on_enter; } rui_input_opts;
+typedef struct { const char *placeholder; rui_size w; bool password; bool submit_on_enter; const rui_style *style; } rui_input_opts;
 bool rui_text_input(rui_ctx *ctx, const char *id_label, char *buf, size_t cap, const rui_input_opts *opts);
 /* Caret rectangle of the focused text input (logical units), for placing a native IME window. */
 bool rui_text_input_caret(const rui_ctx *ctx, rui_rect *out);
@@ -422,6 +466,7 @@ typedef struct {
     float   row_height;       /* 0: theme row_height */
     int    *selected;         /* optional, -1 for none */
     rui_size w, h;
+    const rui_style *row_style; /* NULL: RUI_STYLE_LIST_ROW */
 } rui_list_opts;
 void            rui_list_begin(rui_ctx *ctx, const char *id_label, const rui_list_opts *opts, int *first, int *last);
 rui_interaction rui_list_row_begin(rui_ctx *ctx, int index);

@@ -147,12 +147,12 @@ static void glyph_run(rui_ctx *ctx, irect clip, rui_font font, float size_px, co
 }
 
 static void emit_text(rui_ctx *ctx, const rui_node *n, irect clip) {
-    rui_font font = rui__role_font(ctx, n->font_role);
+    rui_font font = rui__font_index(ctx, n->font_handle, n->font_role);
     if (font < 0) return;
     float size_px = n->font_size * ctx->scale;
     float asc, desc;
     rui__font_vmetrics(ctx, font, size_px, &asc, &desc);
-    float lh = n->font_size * ctx->theme.line_height * ctx->scale;
+    float lh = n->font_size * (n->line_h > 0 ? n->line_h : ctx->theme.line_height) * ctx->scale;
     irect r = node_rect(ctx, n);
     float avail = n->w * ctx->scale;
     uint32_t color = pack(n->color);
@@ -168,8 +168,7 @@ static void emit_text(rui_ctx *ctx, const rui_node *n, irect clip) {
             int a = RUI_MIN(sel_a, sel_b), b = RUI_MAX(sel_a, sel_b);
             float xa = x0 + rui__measure(ctx, font, size_px, n->text, (size_t)a);
             float xb = x0 + rui__measure(ctx, font, size_px, n->text, (size_t)b);
-            rui_color sc = ctx->theme.color[RUI_C_ACCENT];
-            sc.a = 90;
+            rui_color sc = rui_get_style(ctx, RUI_STYLE_INPUT)->accent.bg;
             solid(ctx, clip, (int32_t)lroundf(xa), ly0, (int32_t)lroundf(xb), ly1, pack(sc));
         }
         if (caret >= 0) {
@@ -223,15 +222,16 @@ static void emit_text(rui_ctx *ctx, const rui_node *n, irect clip) {
 static void emit_scrollbar(rui_ctx *ctx, const rui_node *n, irect clip) {
     if (n->content_h <= n->h + 0.5f) return;
     rui_state *s = rui__state_peek(ctx, n->id);
+    const rui_style *ss = rui_get_style(ctx, RUI_STYLE_SCROLLBAR);
     float hot = s ? s->hot : 0;
     float track = n->h, thumb = RUI_MAX(24.0f, track * n->h / n->content_h);
     float t = n->scroll / RUI_MAX(1.0f, n->content_h - n->h);
     float y = n->y + (track - thumb) * RUI_CLAMP(t, 0.0f, 1.0f);
-    float w = 4.0f + 2.0f * hot;
-    irect r = { px(ctx, n->x + n->w - w - 2.0f), px(ctx, y + 2.0f), px(ctx, n->x + n->w - 2.0f), px(ctx, y + thumb - 2.0f) };
-    rui_color c = ctx->theme.color[RUI_C_TEXT_FAINT];
-    c.a = (uint8_t)(110 + 80 * hot);
-    fill_rect(ctx, clip, r, (r.x1 - r.x0) / 2, pack(c));
+    float w = (ss->height > 0 ? ss->height : 4.0f) + ss->pad_x * hot, inset = ss->gap;
+    irect r = { px(ctx, n->x + n->w - w - inset), px(ctx, y + inset), px(ctx, n->x + n->w - inset), px(ctx, y + thumb - inset) };
+    rui_color c = ss->accent.bg;
+    c.a = (uint8_t)(ss->accent.bg.a + (ss->hover.bg.a - ss->accent.bg.a) * hot);
+    fill_rect(ctx, clip, r, RUI_MIN(px(ctx, ss->radius), (r.x1 - r.x0) / 2), pack(c));
 }
 
 /* ---- tree walk ------------------------------------------------------------------------------------------------ */
@@ -263,13 +263,14 @@ static void emit_node(rui_ctx *ctx, rui_node *n, irect clip) {
     irect vis = isect(r, clip);
     record_hit(ctx, n, vis);
     record_sem(ctx, n, vis);
-    if (iempty(vis) && !(n->flags & RUI_BOX_SHADOW)) return;
+    bool shadow = n->shadow.a && n->shadow_blur > 0;
+    if (iempty(vis) && !shadow) return;
     int radius = px(ctx, n->radius);
-    if (n->flags & RUI_BOX_SHADOW) {
-        int blur = RUI_CLAMP(px(ctx, 14.0f), 2, SHADOW_B_MAX), off = px(ctx, 4.0f);
+    if (shadow) {
+        int blur = RUI_CLAMP(px(ctx, n->shadow_blur), 2, SHADOW_B_MAX), off = px(ctx, n->shadow_y);
         int sr_r = RUI_CLAMP(radius, 0, SHADOW_R_MAX);
         irect sr = { r.x0 - blur, r.y0 - blur + off, r.x1 + blur, r.y1 + blur + off };
-        nine(ctx, clip, sr, rui__shadow_sprite(ctx, sr_r, blur), sr_r + blur, pack(ctx->theme.color[RUI_C_SHADOW]), true);
+        nine(ctx, clip, sr, rui__shadow_sprite(ctx, sr_r, blur), sr_r + blur, pack(n->shadow), true);
     }
     if (n->bg.a) fill_rect(ctx, clip, r, radius, pack(n->bg));
     if (n->border.a && n->border_w > 0) stroke_rect(ctx, clip, r, radius, RUI_MAX(1, px(ctx, n->border_w)), pack(n->border));
@@ -296,9 +297,10 @@ static void emit_node(rui_ctx *ctx, rui_node *n, irect clip) {
                         0, 0, (float)n->tex_w, (float)n->tex_h, pack(n->color));
     }
     if (n->focus_ring) {
-        int g = RUI_MAX(1, px(ctx, 2.0f));
-        irect fr = { r.x0 - g, r.y0 - g, r.x1 + g, r.y1 + g };
-        stroke_rect(ctx, clip, fr, radius + g, g, pack(ctx->theme.color[RUI_C_FOCUS]));
+        const rui_style *fs = rui_get_style(ctx, RUI_STYLE_FOCUS);
+        int g = RUI_MAX(1, px(ctx, fs->border_w)), o = px(ctx, fs->pad_x);
+        irect fr = { r.x0 - o, r.y0 - o, r.x1 + o, r.y1 + o };
+        if (fs->normal.border.a) stroke_rect(ctx, clip, fr, radius + o, g, pack(fs->normal.border));
     }
 }
 

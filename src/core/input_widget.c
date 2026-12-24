@@ -56,8 +56,9 @@ bool rui_text_input(rui_ctx *ctx, const char *id_label, char *buf, size_t cap, c
     rui_interaction in = rui_interact(ctx, id);
     size_t len = strlen(buf);
     bool changed = false, focused = ctx->focused == id;
-    rui_font font = rui__role_font(ctx, RUI_F_BODY);
-    float size = ctx->theme.text_size, pad = 8;
+    const rui_style *ss = opts->style ? opts->style : rui_get_style(ctx, RUI_STYLE_INPUT);
+    rui_font font = rui__font_index(ctx, ss->font, ss->font_role);
+    float size = ss->font_size > 0 ? ss->font_size : ctx->theme.text_size, pad = ss->pad_x;
     int32_t caret = st ? st->caret : -1, anchor = st ? st->sel_anchor : -1;
     if (caret < 0 || (size_t)caret > len) caret = (int32_t)len;
     if (anchor < 0 || (size_t)anchor > len) anchor = caret;
@@ -155,14 +156,15 @@ bool rui_text_input(rui_ctx *ctx, const char *id_label, char *buf, size_t cap, c
     }
     if (st) { st->caret = caret; st->sel_anchor = anchor; st->scroll_x = scroll_x; }
 
-    const rui_color *c = ctx->theme.color;
+    rui_colors col = rui__style_colors(ss, in.hovered && !focused ? 1.0f : 0.0f, 0, focused, false);
     rui_box b;
     memset(&b, 0, sizeof b);
-    b.dir = RUI_ROW; b.w = opts->w.kind ? opts->w : rui_grow(1); b.h = rui_fixed(ctx->theme.control_height);
-    b.align_cross = RUI_ALIGN_CENTER; b.pad_l = b.pad_r = pad; b.radius = ctx->theme.radius;
-    b.bg = c[RUI_C_SURFACE_ALT];
-    b.border = focused ? c[RUI_C_ACCENT] : (in.hovered ? c[RUI_C_TEXT_FAINT] : c[RUI_C_BORDER_STRONG]);
-    b.border_w = 1;
+    b.dir = RUI_ROW; b.w = opts->w.kind ? opts->w : rui_grow(1);
+    b.h = rui_fixed(ss->height > 0 ? ss->height : ctx->theme.control_height);
+    b.align_cross = RUI_ALIGN_CENTER; b.pad_l = b.pad_r = pad; b.radius = ss->radius;
+    b.bg = col.bg;
+    b.border = col.border;
+    b.border_w = ss->border_w;
     b.flags = RUI_BOX_HIT | RUI_BOX_FOCUSABLE | RUI_BOX_CLIP;
     if (in.hovered || in.held) ctx->cursor = RUI_CURSOR_TEXT;
     rui_box_begin(ctx, id, &b);
@@ -188,7 +190,8 @@ bool rui_text_input(rui_ctx *ctx, const char *id_label, char *buf, size_t cap, c
     memset(&ts, 0, sizeof ts);
     ts.w = rui_grow(1);
     ts.overflow = RUI_TEXT_CLIP;
-    ts.color = empty ? c[RUI_C_TEXT_FAINT] : c[RUI_C_TEXT];
+    ts.color = empty ? (ss->accent.fg.a ? ss->accent.fg : ctx->theme.color[RUI_C_TEXT_FAINT]) : col.fg;
+    ts.font = ss->font; ts.role = (rui_font_role)ss->font_role; ts.size = ss->font_size; ts.tracking = ss->tracking;
     uint32_t before = ctx->node_count;
     rui_text(ctx, empty ? (opts->placeholder ? opts->placeholder : "") : shown, &ts);
     rui_node *tn = ctx->node_count > before ? &ctx->nodes[ctx->node_count - 1] : NULL; /* NULL: dropped at the node limit */

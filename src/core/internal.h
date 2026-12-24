@@ -16,6 +16,7 @@
 #define RUI_FRAME_CLICKS   8
 #define RUI_POPUP_STACK    8
 #define RUI_GLYPH_LOOKUP   4096  /* codepoint -> (font, glyph) cache entries, power of two */
+#define RUI_STYLE_STACK        32
 #define RUI_MAX_CUSTOM_ICONS   128
 #define RUI_ICON_SUBPATHS      64     /* per icon */
 #define RUI_ICON_SUBPATH_POOL  2048
@@ -58,10 +59,14 @@ typedef struct {
     float     gap, pad[4];        /* t r b l */
     rui_color bg, border, color;
     float     border_w, radius;
+    rui_color shadow;
+    float     shadow_blur, shadow_y;
     /* text */
     const char *text;
     uint32_t  text_len;
     float     font_size;
+    rui_font  font_handle;       /* explicit font, RUI_NO_FONT: the theme font for font_role */
+    float     tracking, line_h;  /* em; multiple of size (0: theme) */
     /* sprite */
     uint16_t  sprite_kind, sprite_param;
     /* text input decorations (RUI_NODE_TEXT inside a text field) */
@@ -140,7 +145,7 @@ typedef struct {
     int16_t  primary;
 } rui_glyph_lookup;
 
-typedef struct { rui_id id; float row_h; int *selected; int count, first, last; } rui_list_frame;
+typedef struct { rui_id id; float row_h; int *selected; int count, first, last; const rui_style *row_style; } rui_list_frame;
 
 typedef struct { uint32_t first, count; bool closed, fill; float stroke_w; } rui_icon_subpath;
 typedef struct { float vb_x, vb_y, vb_w, vb_h; uint32_t first_sub; int sub_count; } rui_custom_icon;
@@ -206,6 +211,9 @@ struct rui_ctx {
     float      *raster_acc;       /* coverage accumulation, (RUI_SPRITE_MAX^2 + pad) floats */
 
     rui_theme  theme;
+    rui_style  styles[RUI_STYLE_COUNT];
+    struct { rui_style_id id; rui_style style; } style_stack[RUI_STYLE_STACK];
+    int        style_depth;
 
     /* application icons (svg.c) */
     rui_custom_icon  *icons;
@@ -287,7 +295,8 @@ rui_id     rui__label_id(rui_ctx *ctx, const char *label, const char **display, 
 /* text.c */
 uint32_t rui__utf8_decode(const char *s, size_t len, size_t *i);
 size_t   rui__utf8_encode(uint32_t cp, char out[4]);
-rui_font rui__role_font(const rui_ctx *ctx, int role);
+rui_font rui__role_font(const rui_ctx *ctx, int role);  /* internal index (0-based, -1 none) */
+int      rui__font_index(const rui_ctx *ctx, rui_font handle, int role);
 float    rui__measure(rui_ctx *ctx, rui_font font, float size, const char *s, size_t len);
 void     rui__font_vmetrics(rui_ctx *ctx, rui_font font, float size, float *ascent, float *descent);
 const rui_glyph_lookup *rui__lookup_glyph(rui_ctx *ctx, rui_font font, uint32_t cp);
@@ -323,6 +332,10 @@ void rui__raster_polys(float *acc, uint8_t *dst, int w, int h, const rui_pt *pts
 typedef struct { int32_t x0, y0, x1, y1; } rui_irect;
 void rui__image_quad(rui_ctx *ctx, rui_irect clip, float x0, float y0, float x1, float y1, uint64_t tex, int tw, int th,
                      float u0, float v0, float u1, float v1, uint32_t color);
+
+/* style.c */
+void       rui__styles_derive(rui_ctx *ctx);
+rui_colors rui__style_colors(const rui_style *s, float hot, float act, bool selected, bool disabled);
 
 /* layout.c */
 void rui__layout(rui_ctx *ctx);
