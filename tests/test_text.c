@@ -212,6 +212,37 @@ static void test_synthetic_and_replace(void) {
     rui_destroy(c);
 }
 
+/* rui_draw_text in custom painting honours the style's font, tracking and line height */
+static rui_font g_paint_font;
+static void paint_text(rui_ctx *c, rui_rect r, void *u) {
+    (void)u;
+    rui_draw_text(c, r.x, r.y, "Activity", &(rui_text_style){ .font = g_paint_font, .size = 14, .color = { 255, 255, 255, 255 } });
+}
+static double paint_ink(rui_ctx *c, rui_font f) {
+    g_paint_font = f;
+    double sum = 0;
+    for (int k = 0; k < 2; k++) {
+        T += 0.016;
+        rui_begin_frame(c, 400, 100, 1, T);
+        rui_custom(c, rui_fixed(200), rui_fixed(40), paint_text, NULL);
+        rui_end_frame(c);
+    }
+    const rui_draw_list *dl = rui_get_draw_list(c);
+    for (uint32_t i = 0; i < dl->quad_count; i++) {
+        const rui_quad *q = &dl->quads[i];
+        for (int v = q->v0; v < q->v1; v++)
+            for (int u = q->u0; u < q->u1; u++) sum += dl->atlas_pixels[(size_t)v * dl->atlas_size + (size_t)u] / 255.0;
+    }
+    return sum;
+}
+
+static void test_paint_text_font(void) {
+    rui_ctx *c = mk();
+    double light = paint_ink(c, weight(c, mona, 300)), bold = paint_ink(c, weight(c, mona, 800));
+    CHECKF(bold > light * 1.5, "custom-painted text weight: 300 %.1f, 800 %.1f", light, bold);
+    rui_destroy(c);
+}
+
 static void build_page(rui_ctx *c, void *u) {
     int seed = *(int *)u;
     rui_box b = { .dir = RUI_COL, .w = rui_fixed(500) };
@@ -254,6 +285,7 @@ int main(void) {
     RUN(test_lines_and_long_text);
     RUN(test_synthetic_and_replace);
     RUN(test_caches);
+    RUN(test_paint_text_font);
     printf("%d checks, %d failed\n", t_checks, t_failed);
     return t_failed ? 1 : 0;
 }

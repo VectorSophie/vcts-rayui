@@ -593,12 +593,15 @@ void rui_draw_text(rui_ctx *ctx, float x, float y, const char *utf8, const rui_t
     tmp.text_len = (uint32_t)strlen(utf8);
     tmp.font_size = style && style->size > 0 ? style->size : ctx->theme.text_size;
     tmp.font_role = style ? (uint8_t)style->role : 0;
+    tmp.font_handle = style ? style->font : RUI_NO_FONT;
+    tmp.tracking = style ? style->tracking : 0;
+    tmp.line_h = style ? style->line_height : 0;
     tmp.color = style && style->color.a ? style->color : ctx->theme.color[RUI_C_TEXT];
     tmp.overflow = RUI_TEXT_CLIP;
     tmp.caret = -1;
     tmp.x = x; tmp.y = y;
     tmp.w = rui__measure(ctx, rui__font_index(ctx, tmp.font_handle, tmp.font_role), tmp.font_size, tmp.tracking, utf8, tmp.text_len) + 1;
-    tmp.h = tmp.font_size * ctx->theme.line_height;
+    tmp.h = tmp.font_size * (tmp.line_h > 0 ? tmp.line_h : ctx->theme.line_height);
     tmp.fit_h = tmp.h;
     emit_text(ctx, &tmp, paint_clip(ctx));
 }

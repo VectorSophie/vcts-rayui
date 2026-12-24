@@ -289,6 +289,7 @@ rui_font rui_font_add_system_fallback(rui_ctx *ctx) {
         "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf",
         "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
 #endif
     };
@@ -797,8 +798,20 @@ bool rui__glyph_bitmap(rui_ctx *ctx, int font, int glyph, float size_px, float s
     memset(&o, 0, sizeof o);
     o.pts = ctx->glyph_pts; o.counts = ctx->glyph_counts;
     o.s = size_px / (float)f->upem; o.sx = shift_x;
-    hb_font_draw_glyph(f->font, (hb_codepoint_t)glyph, ctx->hb_draw, &o);
-    close_poly(&o);
+    if (glyph == 0) {
+        /* No font in the chain has the character. Fonts' .notdef glyphs vary (Mona Sans draws the GitHub mark), so
+         * draw a plain missing-glyph box, as browsers do. */
+        float u = (float)f->upem, x0 = 0.08f * u, x1 = 0.52f * u, y0 = 0, y1 = 0.7f * u;
+        float t = RUI_MAX(0.06f * u, 1.0f / o.s);
+        const float box[2][8] = { { x0, y0, x1, y0, x1, y1, x0, y1 }, { x0 + t, y0 + t, x0 + t, y1 - t, x1 - t, y1 - t, x1 - t, y0 + t } };
+        for (int k = 0; k < 2; k++) {
+            for (int i = 0; i < 4; i++) put(&o, box[k][i * 2], box[k][i * 2 + 1]);
+            close_poly(&o);
+        }
+    } else {
+        hb_font_draw_glyph(f->font, (hb_codepoint_t)glyph, ctx->hb_draw, &o);
+        close_poly(&o);
+    }
     *w = *h = 0; *ox = *oy = 0;
     if (o.overflow) return false;
     if (!o.npolys) return true; /* blank glyph (space) */

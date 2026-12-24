@@ -23,3 +23,4 @@ endif()
 
 rayui_example(gallery gallery.c)
 rayui_example(hello hello.c)
+rayui_example(specimen specimen.c)

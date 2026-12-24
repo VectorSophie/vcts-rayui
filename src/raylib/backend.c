@@ -108,7 +108,8 @@ void rui__rl_draw(const rui_draw_list *dl, rui_window_stats *st) {
             rlSetTexture(0);
         } else if (c->kind == RUI_CMD_TRIANGLES) {
             /* custom paths and application textures: GPU scissor instead of CPU clipping */
-            BeginScissorMode(c->clip_x0, c->clip_y0, c->clip_x1 - c->clip_x0, c->clip_y1 - c->clip_y0);
+            BeginScissorMode(c->clip_x0, c->clip_y0, c->clip_x1 - c->clip_x0, c->clip_y1 - c->clip_y0); /* flushes */
+            rlDisableBackfaceCulling(); /* raylib culls clockwise triangles; paths come in either winding */
             unsigned int tex = c->texture ? (unsigned int)c->texture : g_tex.id;
             float iu = c->texture ? 1.0f / (float)(c->tex_w ? c->tex_w : 1) : inv;
             float iv = c->texture ? 1.0f / (float)(c->tex_h ? c->tex_h : 1) : inv;
@@ -123,7 +124,8 @@ void rui__rl_draw(const rui_draw_list *dl, rui_window_stats *st) {
             }
             rlEnd();
             rlSetTexture(0);
-            EndScissorMode();
+            EndScissorMode(); /* flushes, with culling still off */
+            rlEnableBackfaceCulling();
         } else if (c->kind == RUI_CMD_CALLBACK && c->fn) {
             rlDrawRenderBatchActive();
             BeginScissorMode(c->clip_x0, c->clip_y0, c->clip_x1 - c->clip_x0, c->clip_y1 - c->clip_y0);
