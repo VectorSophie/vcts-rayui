@@ -307,12 +307,73 @@ static void test_tables(void) {
     rui_destroy(c);
 }
 
+/* ---- IME composition ----------------------------------------------------------------------------------------- */
+typedef struct { char a[64], b[64]; } ime_state;
+static void build_ime(rui_ctx *c, void *u) {
+    ime_state *s = u;
+    rui_box b = { .dir = RUI_COL, .pad_l = 10, .pad_t = 10, .gap = 10, .w = rui_fixed(300) };
+    rui_box_begin(c, 0, &b);
+    rui_text_input(c, "a", s->a, sizeof s->a, NULL);
+    rui_text_input(c, "b", s->b, sizeof s->b, NULL);
+    rui_box_end(c);
+}
+static void test_ime(void) {
+    rui_ctx *c = mk();
+    ime_state s = { "ab", "" };
+    settle(c, build_ime, &s);
+    float x, y;
+    CHECK(center(c, "a", &x, &y));
+    click(c, x, y);
+    settle(c, build_ime, &s);
+    rui_rect caret0;
+    CHECK(rui_text_input_caret(c, &caret0));
+    /* Korean: composing 한 (shown inline, buffer untouched, caret after the composition) */
+    rui_input_preedit(c, "\xED\x95\x9C", 3, 0, 0);
+    CHECK(rui_input_pending(c));
+    frame(c, build_ime, &s);
+    rui_rect caret1;
+    CHECK(rui_text_input_caret(c, &caret1) && caret1.x > caret0.x + 5);
+    CHECK(strcmp(s.a, "ab") == 0);
+    /* the IME commits 한 and starts 글 in the same message */
+    rui_input_char(c, 0xD55C);
+    rui_input_preedit(c, "\xEA\xB8\x80", 3, 0, 0);
+    frame(c, build_ime, &s);
+    CHECKF(strcmp(s.a, "ab\xED\x95\x9C") == 0, "buffer '%s'", s.a);
+    /* Japanese: a two-clause composition with the second clause in conversion */
+    rui_input_preedit(c, "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E", 9, 3, 6);
+    frame(c, build_ime, &s);
+    CHECK(strcmp(s.a, "ab\xED\x95\x9C") == 0);
+    /* clicking the other field mid-composition commits it to the first, and asks the backend to cancel its copy */
+    CHECK(center(c, "b", &x, &y));
+    click(c, x, y);
+    frame(c, build_ime, &s);
+    CHECKF(strcmp(s.a, "ab\xED\x95\x9C\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E") == 0, "buffer '%s'", s.a);
+    CHECK(rui_ime_take_reset(c) && !rui_ime_take_reset(c));
+    CHECK(s.b[0] == 0);
+    /* an empty preedit ends a composition without committing */
+    rui_input_preedit(c, "x", 1, 0, 0);
+    frame(c, build_ime, &s);
+    rui_input_preedit(c, "", 0, 0, 0);
+    settle(c, build_ime, &s);
+    CHECK(s.b[0] == 0 && !rui_ime_take_reset(c));
+    /* overlong compositions are cut at a codepoint boundary */
+    char big[400];
+    for (int i = 0; i < 133; i++) memcpy(big + i * 3, "\xED\x95\x9C", 3);
+    big[399] = 0;
+    rui_input_preedit(c, big, 399, 0, 0);
+    frame(c, build_ime, &s);
+    rui_input_preedit(c, "", 0, 0, 0);
+    frame(c, build_ime, &s);
+    rui_destroy(c);
+}
+
 int main(void) {
     RUN(test_styles);
     RUN(test_paint_and_icons);
     RUN(test_link_tooltip_details);
     RUN(test_selectable);
     RUN(test_tables);
+    RUN(test_ime);
     printf("%d checks, %d failed\n", t_checks, t_failed);
     return t_failed ? 1 : 0;
 }

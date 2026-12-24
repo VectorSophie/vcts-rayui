@@ -293,7 +293,30 @@ void rui_input_focus(rui_ctx *ctx, bool focused) {
     rui_event *e = push_event(ctx, RUI_EV_FOCUS);
     if (e) e->down = focused;
 }
-bool rui_input_pending(const rui_ctx *ctx) { return ctx->event_count > 0; }
+bool rui_input_pending(const rui_ctx *ctx) { return ctx->event_count > 0 || ctx->preedit_dirty; }
+
+void rui_input_preedit(rui_ctx *ctx, const char *utf8, int caret, int ts, int tl) {
+    size_t n = utf8 ? strlen(utf8) : 0;
+    if (n >= sizeof ctx->preedit) { /* keep whole codepoints */
+        n = sizeof ctx->preedit - 1;
+        while (n > 0 && ((unsigned char)utf8[n] & 0xC0) == 0x80) n--;
+    }
+    if (n) memcpy(ctx->preedit, utf8, n);
+    ctx->preedit[n] = 0;
+    if (n && !ctx->preedit_len) ctx->preedit_owner = ctx->focused;
+    ctx->preedit_len = (int32_t)n;
+    ctx->preedit_caret = RUI_CLAMP(caret, 0, (int)n);
+    ctx->preedit_ta = RUI_CLAMP(ts, 0, (int)n);
+    ctx->preedit_tl = RUI_CLAMP(tl, 0, (int)n - ctx->preedit_ta);
+    if (!n) ctx->preedit_owner = 0;
+    ctx->preedit_dirty = true;
+}
+
+bool rui_ime_take_reset(rui_ctx *ctx) {
+    bool r = ctx->ime_reset;
+    ctx->ime_reset = false;
+    return r;
+}
 
 void rui_set_clipboard(rui_ctx *ctx, const char *(*get)(void *), void (*set)(void *, const char *), void *user) {
     ctx->clip_get = get; ctx->clip_set = set; ctx->clip_user = user;
@@ -630,6 +653,7 @@ void rui_begin_frame(rui_ctx *ctx, float width, float height, float scale, doubl
     ctx->sem_count[ctx->cur] = 0;
 
     ctx->prev_mouse_x = ctx->mouse_x; ctx->prev_mouse_y = ctx->mouse_y;
+    ctx->preedit_dirty = false;
     ctx->held_before = ctx->active;
     resolve_input(ctx);
     ctx->again = ctx->input_left;

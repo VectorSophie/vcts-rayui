@@ -197,6 +197,18 @@ static void emit_text(rui_ctx *ctx, const rui_node *n, irect clip) {
             rui_color sc = rui_get_style(ctx, RUI_STYLE_INPUT)->accent.bg;
             solid(ctx, clip, (int32_t)lroundf(xa), ly0, (int32_t)lroundf(xb), ly1, pack(sc));
         }
+        if (n->pre_b > n->pre_a && n->pre_b <= tl) { /* composition underline, heavier under the clause in conversion */
+            uint32_t uc = pack(n->color);
+            int32_t th = RUI_MAX(1, (int32_t)lroundf(ctx->scale)), uy = ly1 - th;
+            float xa = x0 + rui__measure(ctx, font, size_px, n->tracking, n->text, (size_t)n->pre_a);
+            float xb = x0 + rui__measure(ctx, font, size_px, n->tracking, n->text, (size_t)n->pre_b);
+            solid(ctx, clip, (int32_t)lroundf(xa), uy, (int32_t)lroundf(xb), uy + th, uc);
+            if (n->pre_tb > n->pre_ta && n->pre_tb <= tl) {
+                float ta = x0 + rui__measure(ctx, font, size_px, n->tracking, n->text, (size_t)n->pre_ta);
+                float tb = x0 + rui__measure(ctx, font, size_px, n->tracking, n->text, (size_t)n->pre_tb);
+                solid(ctx, clip, (int32_t)lroundf(ta), uy - th, (int32_t)lroundf(tb), uy + th, uc);
+            }
+        }
         if (caret >= 0) {
             float xc = x0 + rui__measure(ctx, font, size_px, n->tracking, n->text, (size_t)caret);
             int32_t cx = (int32_t)lroundf(xc), cw = RUI_MAX(1, (int32_t)lroundf(ctx->scale));

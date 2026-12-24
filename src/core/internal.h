@@ -97,6 +97,7 @@ typedef struct {
     /* text input decorations (RUI_NODE_TEXT inside a text field) */
     float     scroll_x;
     int32_t   caret, sel_a, sel_b; /* byte offsets; caret < 0 hides the caret */
+    int32_t   pre_a, pre_b, pre_ta, pre_tb; /* IME composition and its target clause (byte ranges; empty: none) */
     /* custom paint / image */
     rui_paint_fn paint;
     void     *paint_user;
@@ -317,6 +318,10 @@ struct rui_ctx {
     rui_id     caret_owner;
     uint8_t    cursor;
     rui_rect   caret_rect;
+    char       preedit[256];
+    int32_t    preedit_len, preedit_caret, preedit_ta, preedit_tl;
+    rui_id     preedit_owner;     /* the field that was focused when the composition began */
+    bool       ime_reset, preedit_dirty;
     bool       caret_valid;
 
     const char *(*clip_get)(void *);

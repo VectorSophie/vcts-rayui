@@ -94,6 +94,9 @@ add_library(vcts_rayui_core STATIC
 target_include_directories(vcts_rayui_core PUBLIC include PRIVATE src/core)
 target_include_directories(vcts_rayui_core SYSTEM PRIVATE ${harfbuzz_SOURCE_DIR}/src) # fetched code: no diagnostics
 set_target_properties(vcts_rayui_core PROPERTIES LINKER_LANGUAGE C)
+if(MINGW) # HarfBuzz uses libgcc helpers (__popcountdi2): link them in rather than ship libgcc_s_seh-1.dll
+  target_link_options(vcts_rayui_core INTERFACE -static-libgcc)
+endif()
 if(NOT MSVC)
   target_link_libraries(vcts_rayui_core PUBLIC m)
 endif()

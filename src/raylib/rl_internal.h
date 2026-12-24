@@ -11,4 +11,9 @@ bool rui__rl_screenshot(const char *path); /* the current back buffer, at frameb
 /* native.c: platform calls that need OS headers, kept away from raylib.h */
 bool rui__native_cursor_pos(void *glfw_window, int *x, int *y); /* pointer in screen pixels */
 void rui__native_ime_position(void *glfw_window, int x, int y, int h); /* caret in window pixels */
+/* Inline IME composition (Windows): routes WM_IME_* to rui_input_preedit/rui_input_char. */
+void rui__native_ime_attach(void *glfw_window, rui_ctx *ctx);
+void rui__native_ime_detach(void *glfw_window);
+/* After each build: enables the IME only while a text field has focus, cancels a composition the core committed. */
+void rui__native_ime_update(void *glfw_window, rui_ctx *ctx, bool field_focused);
 #endif

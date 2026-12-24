@@ -143,12 +143,25 @@ bool rui_text_input(rui_ctx *ctx, const char *id_label, char *buf, size_t cap, c
         }
     }
 
+    /* IME composition: shown inside the text at the caret; committed by the field if focus leaves mid-composition */
+    bool composing = focused && ctx->preedit_len > 0 && !opts->password;
+    if (!focused && ctx->preedit_owner == id && ctx->preedit_len > 0) {
+        if (!opts->password) {
+            caret = (int32_t)insert(buf, &len, cap, (size_t)caret, ctx->preedit, (size_t)ctx->preedit_len);
+            anchor = caret;
+            changed = true;
+        }
+        ctx->preedit_len = 0; ctx->preedit[0] = 0; ctx->preedit_owner = 0;
+        ctx->ime_reset = true;
+    }
+
     /* keep the caret visible */
     float scroll_x = st ? st->scroll_x : 0;
     if (st && font >= 0 && st->rect.w > 0) {
         float view = st->rect.w - 2 * pad;
         float cx = opts->password ? rui__measure(ctx, font, size, ss->tracking, "\xE2\x80\xA2", 3) * (float)cp_count(buf, (size_t)caret)
                                   : rui__measure(ctx, font, size, ss->tracking, buf, (size_t)caret);
+        if (composing) cx += rui__measure(ctx, font, size, ss->tracking, ctx->preedit, (size_t)ctx->preedit_caret);
         if (cx - scroll_x > view) scroll_x = cx - view;
         if (cx < scroll_x) scroll_x = cx;
         float total = rui__measure(ctx, font, size, ss->tracking, buf, len);
@@ -185,7 +198,20 @@ bool rui_text_input(rui_ctx *ctx, const char *id_label, char *buf, size_t cap, c
             sa = (int32_t)(cp_count(buf, (size_t)anchor) * 3);
         } else { shown = ""; shown_len = 0; sc = sa = 0; }
     }
-    bool empty = len == 0;
+    if (composing) { /* splice the composition in at the caret, replacing any selection visually */
+        size_t lo = (size_t)RUI_MIN(caret, anchor), hi = (size_t)RUI_MAX(caret, anchor);
+        size_t pl = (size_t)ctx->preedit_len, total = lo + pl + (len - hi);
+        char *m = rui__arena_alloc(&ctx->arena[ctx->cur], total + 1);
+        if (m) {
+            memcpy(m, buf, lo); memcpy(m + lo, ctx->preedit, pl); memcpy(m + lo + pl, buf + hi, len - hi);
+            m[total] = 0;
+            shown = m; shown_len = total;
+            sc = sa = (int32_t)lo + ctx->preedit_caret;
+        } else {
+            composing = false;
+        }
+    }
+    bool empty = len == 0 && !composing;
     rui_text_style ts;
     memset(&ts, 0, sizeof ts);
     ts.w = rui_grow(1);
@@ -204,6 +230,11 @@ bool rui_text_input(rui_ctx *ctx, const char *id_label, char *buf, size_t cap, c
         tn->sel_b = focused && !empty ? sc : 0;
         if (empty && focused) { tn->sel_a = tn->sel_b = 0; }
         if (empty) tn->caret = focused ? 0 : -1;
+        if (composing && tn->text_len == shown_len) {
+            int32_t at = (int32_t)RUI_MIN(caret, anchor);
+            tn->pre_a = at; tn->pre_b = at + ctx->preedit_len;
+            tn->pre_ta = at + ctx->preedit_ta; tn->pre_tb = tn->pre_ta + ctx->preedit_tl;
+        }
         (void)shown_len;
     }
     rui_box_end(ctx);

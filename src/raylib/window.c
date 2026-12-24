@@ -61,7 +61,7 @@ static struct {
     char         shot_path[512];
     bool         shot_ok;
     int          cursor;
-    GLFWcursor  *cursors[2];        /* arrow, I-beam: created once per window (raylib creates one per call) */
+    GLFWcursor  *cursors[5];        /* rui_cursor kinds: created once per window (raylib creates one per call) */
     /* chained raylib callbacks */
     GLFWkeyfun          prev_key;
     GLFWcharfun         prev_char;
@@ -286,6 +286,7 @@ bool rui_window_open(rui_ctx *ctx, const rui_window_desc *d) {
     W.prev_refresh = glfwSetWindowRefreshCallback(W.win, on_refresh);
     W.prev_iconify = glfwSetWindowIconifyCallback(W.win, on_iconify);
     rui_set_clipboard(ctx, clip_get, clip_set, NULL);
+    rui__native_ime_attach(W.win, ctx);
 
     place(d);
     if (W.min_w > 0 && W.min_h > 0)
@@ -349,7 +350,8 @@ void rui_window_close(rui_ctx *ctx) {
     wake_lock();
     ATOMIC_SET(&W.open_flag, 0);
     wake_unlock();
-    for (int i = 0; i < 2; i++) if (W.cursors[i]) { glfwDestroyCursor(W.cursors[i]); W.cursors[i] = NULL; }
+    for (int i = 0; i < 5; i++) if (W.cursors[i]) { glfwDestroyCursor(W.cursors[i]); W.cursors[i] = NULL; }
+    rui__native_ime_detach(W.win);
     rui__rl_release();
     CloseWindow();
     if (W.ctx) rui_set_clipboard(W.ctx, NULL, NULL, NULL);
@@ -382,15 +384,19 @@ static void build_and_draw(rui_ctx *ctx, rui_build_fn build, void *user) {
     W.deadline = r.wake_in >= 0 ? now() + r.wake_in : -1;
     W.stats.last_build_ms = (now() - t0) * 1000.0;
 
-    int cur = rui_cursor_hint(ctx) == RUI_CURSOR_TEXT ? 1 : 0;
+    static const int shapes[5] = { GLFW_ARROW_CURSOR, GLFW_IBEAM_CURSOR, GLFW_POINTING_HAND_CURSOR, GLFW_RESIZE_EW_CURSOR,
+                                   GLFW_RESIZE_NS_CURSOR };
+    int cur = (int)rui_cursor_hint(ctx);
+    if (cur < 0 || cur > 4) cur = 0;
     if (cur != W.cursor) {
-        if (!W.cursors[cur]) W.cursors[cur] = glfwCreateStandardCursor(cur ? GLFW_IBEAM_CURSOR : GLFW_ARROW_CURSOR);
+        if (!W.cursors[cur]) W.cursors[cur] = glfwCreateStandardCursor(shapes[cur]);
         glfwSetCursor(W.win, W.cursors[cur]);
         W.cursor = cur;
     }
     rui_rect caret;
-    if (rui_text_input_caret(ctx, &caret))
-        rui__native_ime_position(W.win, (int)(caret.x * W.scale), (int)(caret.y * W.scale), (int)(caret.h * W.scale));
+    bool field = rui_text_input_caret(ctx, &caret);
+    if (field) rui__native_ime_position(W.win, (int)(caret.x * W.scale), (int)(caret.y * W.scale), (int)(caret.h * W.scale));
+    rui__native_ime_update(W.win, ctx, field);
 
     if (!W.shot_path[0] && (!changed || !W.visible || IsWindowMinimized())) return;
     double d0 = now();

@@ -225,6 +225,12 @@ void rui_input_mouse_leave(rui_ctx *ctx);
 void rui_input_scroll(rui_ctx *ctx, float dx, float dy);          /* wheel notches; positive dy scrolls up */
 void rui_input_key(rui_ctx *ctx, rui_key key, int mods, bool down, bool repeat);
 void rui_input_char(rui_ctx *ctx, uint32_t codepoint);            /* committed text, including IME commits */
+/* IME composition (preedit) for the focused text field, shown inline and underlined until committed with
+ * rui_input_char. Offsets are bytes into utf8: the composition caret and the clause being converted (target_len 0:
+ * none). An empty string ends the composition. If focus leaves the field mid-composition the field commits the
+ * text itself, as browsers do, and rui_ime_take_reset() then tells the backend to cancel the IME's copy. */
+void rui_input_preedit(rui_ctx *ctx, const char *utf8, int caret, int target_start, int target_len);
+bool rui_ime_take_reset(rui_ctx *ctx);
 void rui_input_focus(rui_ctx *ctx, bool focused);                 /* window focus */
 bool rui_input_pending(const rui_ctx *ctx);                       /* events queued since the last frame */
 
