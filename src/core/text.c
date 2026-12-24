@@ -276,35 +276,63 @@ rui_font rui_font_add_file(rui_ctx *ctx, const char *path, int index) {
     return h;
 }
 
-rui_font rui_font_add_system_fallback(rui_ctx *ctx) {
-    static const char *const candidates[] = {
+/* System fonts for scripts the bundled faces lack, loaded as a chain: no single system font covers everything (on
+ * Korean Windows, Malgun Gothic has Hangul and kana but not Japanese forms such as 済, nor ✕). The first entry is the
+ * one for the user's language, so text shared between CJK languages takes that language's glyph shapes. */
+#define RUI_SYSTEM_CHAIN 4
 #if defined(_WIN32)
-        "%WINDIR%\\Fonts\\malgun.ttf", "%WINDIR%\\Fonts\\YuGothM.ttc", "%WINDIR%\\Fonts\\msyh.ttc",
-        "%WINDIR%\\Fonts\\msgothic.ttc",
+static const char *const win_ko[] = { "malgun.ttf", "YuGothM.ttc", "msyh.ttc", "seguisym.ttf", NULL };
+static const char *const win_ja[] = { "YuGothM.ttc", "msgothic.ttc", "malgun.ttf", "msyh.ttc", "seguisym.ttf", NULL };
+static const char *const win_hans[] = { "msyh.ttc", "YuGothM.ttc", "malgun.ttf", "seguisym.ttf", NULL };
+static const char *const win_hant[] = { "msjh.ttc", "YuGothM.ttc", "malgun.ttf", "seguisym.ttf", NULL };
+static const char *const *system_candidates(void) {
+    LANGID lang = GetUserDefaultUILanguage();
+    switch (PRIMARYLANGID(lang)) {
+    case LANG_JAPANESE: return win_ja;
+    case LANG_CHINESE: return SUBLANGID(lang) == SUBLANG_CHINESE_SIMPLIFIED || SUBLANGID(lang) == SUBLANG_CHINESE_SINGAPORE ? win_hans : win_hant;
+    default: return win_ko;
+    }
+}
 #elif defined(__APPLE__)
-        "/System/Library/Fonts/AppleSDGothicNeo.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc",
-        "/System/Library/Fonts/PingFang.ttc",
+static const char *const *system_candidates(void) {
+    static const char *const c[] = { "/System/Library/Fonts/AppleSDGothicNeo.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc",
+                                     "/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/Apple Symbols.ttf", NULL };
+    return c;
+}
 #else
+static const char *const *system_candidates(void) {
+    static const char *const c[] = {
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",
         "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf",
-        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-#endif
+        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        NULL,
     };
-    for (size_t i = 0; i < sizeof candidates / sizeof candidates[0]; i++) {
-        char path[512];
-        const char *c = candidates[i];
-#if defined(_WIN32)
-        const char *win = getenv("WINDIR");
-        if (!strncmp(c, "%WINDIR%", 8)) { snprintf(path, sizeof path, "%s%s", win ? win : "C:\\Windows", c + 8); c = path; }
+    return c;
+}
 #endif
-        rui_font f = rui_font_add_file(ctx, c, 0);
-        if (f != RUI_NO_FONT) return f;
-        (void)path;
+
+rui_font rui_font_add_system_fallback(rui_ctx *ctx) {
+    rui_font head = RUI_NO_FONT, prev = RUI_NO_FONT;
+    int linked = 0;
+    for (const char *const *c = system_candidates(); *c && linked < RUI_SYSTEM_CHAIN; c++) {
+        const char *p = *c;
+#if defined(_WIN32)
+        char path[512];
+        const char *win = getenv("WINDIR");
+        snprintf(path, sizeof path, "%s\\Fonts\\%s", win ? win : "C:\\Windows", *c);
+        p = path;
+#endif
+        rui_font f = rui_font_add_file(ctx, p, 0);
+        if (f == RUI_NO_FONT) continue;
+        if (head == RUI_NO_FONT) head = f;
+        else rui_font_set_fallback(ctx, prev, f);
+        prev = f;
+        linked++;
     }
-    return RUI_NO_FONT;
+    return head;
 }
 
 static rui_font_slot *slot(rui_ctx *ctx, rui_font h) {
@@ -404,6 +432,16 @@ bool rui_font_has_glyph(rui_ctx *ctx, rui_font font, uint32_t cp) {
     rui_font_slot *f = slot(ctx, font);
     hb_codepoint_t g = 0;
     return f && hb_font_get_nominal_glyph(f->font, cp, &g) && g != 0;
+}
+
+bool rui_font_covers(rui_ctx *ctx, rui_font font, uint32_t cp) {
+    rui_font_slot *f = slot(ctx, font);
+    for (int steps = 0; f && steps < RUI_MAX_FONTS; steps++) { /* bounded: a cycle cannot loop forever */
+        hb_codepoint_t g = 0;
+        if (hb_font_get_nominal_glyph(f->font, cp, &g) && g != 0) return true;
+        f = f->fallback >= 0 ? ctx->fonts[f->fallback] : NULL;
+    }
+    return false;
 }
 
 void rui__fonts_free(rui_ctx *ctx) {

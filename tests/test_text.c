@@ -4,6 +4,7 @@
 #include "test_util.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifndef RAYUI_FONT_DIR
@@ -278,10 +279,33 @@ static void test_caches(void) {
     rui_destroy(c);
 }
 
+/* The system fallback is a chain: on Korean Windows the first font (Malgun Gothic) lacks Japanese forms such as 済
+ * and symbols such as ✕, which then drew as boxes (found in the specimen on a Korean Windows 11 desktop). */
+static int file_exists(const char *p) { FILE *f = fopen(p, "rb"); if (f) fclose(f); return f != NULL; }
+static void test_system_fallback_chain(void) {
+    rui_ctx *c = mk();
+    rui_font sys = rui_font_add_system_fallback(c);
+    if (sys == RUI_NO_FONT) { printf("  (no system CJK font: skipped)\n"); rui_destroy(c); return; }
+    CHECK(rui_font_covers(c, sys, 0x3042)); /* あ: every candidate's first choice has kana */
+    const uint32_t probe[] = { 0x6E08, 0x2715, 0xAC00, 0x3042 }; /* 済 ✕ 가 あ */
+    for (size_t i = 0; i < 4; i++) CHECK(!rui_font_has_glyph(c, sys, probe[i]) || rui_font_covers(c, sys, probe[i]));
+#if defined(_WIN32)
+    char a[260], b[260], d[260];
+    const char *w = getenv("WINDIR");
+    snprintf(a, sizeof a, "%s\\Fonts\\malgun.ttf", w ? w : "C:\\Windows");
+    snprintf(b, sizeof b, "%s\\Fonts\\YuGothM.ttc", w ? w : "C:\\Windows");
+    snprintf(d, sizeof d, "%s\\Fonts\\seguisym.ttf", w ? w : "C:\\Windows");
+    if (file_exists(a) && file_exists(b) && file_exists(d))
+        for (size_t i = 0; i < 4; i++) CHECKF(rui_font_covers(c, sys, probe[i]), "U+%04X not covered by the system chain", (unsigned)probe[i]);
+#endif
+    rui_destroy(c);
+}
+
 int main(void) {
     RUN(test_variable_axes);
     RUN(test_shaping);
     RUN(test_fallback_and_scripts);
+    RUN(test_system_fallback_chain);
     RUN(test_lines_and_long_text);
     RUN(test_synthetic_and_replace);
     RUN(test_caches);

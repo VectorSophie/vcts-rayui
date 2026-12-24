@@ -79,9 +79,11 @@ rui_font rui_font_add_memory(rui_ctx *ctx, const void *data, size_t size, int in
 /* The file is memory-mapped (read-only), not copied: only pages holding glyphs that are drawn become resident, which
  * matters for 15-20 MB CJK fonts. UTF-8 path. */
 rui_font rui_font_add_file(rui_ctx *ctx, const char *path, int index);
-/* Finds an installed CJK-capable system font (Windows: Microsoft YaHei, Yu Gothic, Malgun Gothic; Linux: Noto Sans
- * CJK, WenQuanYi, Droid Sans Fallback; macOS: PingFang, Hiragino) and adds it. RUI_NO_FONT if none is found.
- * Chain it last with rui_font_set_fallback so bundled fonts stay preferred. */
+/* Adds the installed system fonts that cover CJK scripts and symbols, as a chain of up to four, and returns its head
+ * (RUI_NO_FONT if none is found). Windows: the font for the user's language first (Malgun Gothic, Yu Gothic, Microsoft
+ * YaHei or JhengHei), then the others and Segoe UI Symbol; Linux: Noto Sans CJK, WenQuanYi, IPA, Droid Sans Fallback,
+ * DejaVu Sans; macOS: Apple SD Gothic Neo, Hiragino, PingFang, Apple Symbols. Fonts are memory-mapped, so an unused
+ * entry costs no resident memory. Chain it last with rui_font_set_fallback so bundled fonts stay preferred. */
 rui_font rui_font_add_system_fallback(rui_ctx *ctx);
 /* Glyphs missing from `font` are looked up in `fallback`, then in its fallback, and so on (cycles are ignored). */
 bool     rui_font_set_fallback(rui_ctx *ctx, rui_font font, rui_font fallback);
@@ -115,6 +117,8 @@ typedef struct {
 bool     rui_font_get_metrics(rui_ctx *ctx, rui_font font, float size, rui_font_metrics *out);
 /* Whether `font` itself (not its fallbacks) has a glyph for the codepoint. */
 bool     rui_font_has_glyph(rui_ctx *ctx, rui_font font, uint32_t codepoint);
+/* Whether `font` or a font along its fallback chain has a glyph for the codepoint (what text will actually draw). */
+bool     rui_font_covers(rui_ctx *ctx, rui_font font, uint32_t codepoint);
 
 /* ---------------------------------------------------------------------------------------------------------------- */
 /* Theme: typed design tokens. Widgets read only these values; change them between frames to restyle everything.   */
