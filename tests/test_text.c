@@ -281,7 +281,9 @@ static void test_caches(void) {
 
 /* The system fallback is a chain: on Korean Windows the first font (Malgun Gothic) lacks Japanese forms such as 済
  * and symbols such as ✕, which then drew as boxes (found in the specimen on a Korean Windows 11 desktop). */
+#if defined(_WIN32)
 static int file_exists(const char *p) { FILE *f = fopen(p, "rb"); if (f) fclose(f); return f != NULL; }
+#endif
 static void test_system_fallback_chain(void) {
     rui_ctx *c = mk();
     rui_font sys = rui_font_add_system_fallback(c);
