@@ -51,7 +51,8 @@ menu, and Korean characters in paths. Results go to `.dev\validate\<time>\` as J
 - CMake 3.20+, a C11 and a C++11 compiler (GCC, Clang, MSVC 2019+, MinGW-w64). HarfBuzz is compiled as C++ without
   exceptions or RTTI; the library links as C (no libstdc++).
 - Network access at configure time: raylib 5.5, HarfBuzz 15.2.0 and the fonts are fetched, pinned and hash-checked.
-  Offline: `FETCHCONTENT_SOURCE_DIR_RAYLIB` / `_HARFBUZZ` point at local checkouts of the same tags.
+  Offline: `FETCHCONTENT_SOURCE_DIR_RAYLIB` / `_HARFBUZZ` point at local copies of the same releases (raylib commit
+  c1ab645c, HarfBuzz 15.2.0).
 - **Linux:** the X11 development packages raylib needs (`libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev
   libxi-dev libgl1-mesa-dev`), plus `libdbus-1-dev` for the tray. Without libdbus the tray builds as a stub.
 - **Tray test:** `dbus-daemon` and Python 3 with dbus-python and PyGObject. It is skipped when they are missing.

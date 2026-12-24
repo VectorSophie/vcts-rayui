@@ -31,7 +31,7 @@ SVG icons, status shapes.
 ## Building
 
 CMake 3.20+, a C11 and a C++11 compiler (HarfBuzz is compiled as C++; the library links as C). raylib 5.5, HarfBuzz
-15.2.0 and the test fonts are fetched at configure time, pinned by tag or SHA-256. On Linux, install raylib's X11
+15.2.0 and the test fonts are fetched at configure time, each pinned by SHA-256. On Linux, install raylib's X11
 packages and `libdbus-1-dev` for the tray:
 
 ```bash

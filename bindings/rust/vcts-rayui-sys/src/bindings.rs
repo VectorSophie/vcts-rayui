@@ -1055,6 +1055,8 @@ pub const RUI_WIN_PLACE_CURSOR: _bindgen_ty_5 = 8;
 pub const RUI_WIN_PLACE_ANCHOR: _bindgen_ty_5 = 16;
 pub const RUI_WIN_HIDE_ON_BLUR: _bindgen_ty_5 = 32;
 pub const RUI_WIN_NO_VSYNC: _bindgen_ty_5 = 64;
+pub const RUI_WIN_START_HIDDEN: _bindgen_ty_5 = 128;
+pub const RUI_WIN_HIDE_ON_CLOSE: _bindgen_ty_5 = 256;
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of rui_window_desc"][::core::mem::size_of::<rui_window_desc>() - 48usize];
@@ -1205,6 +1207,7 @@ unsafe extern "C" {
         out: *mut rui_font_metrics,
     ) -> bool;
     pub fn rui_font_has_glyph(ctx: *mut rui_ctx, font: rui_font, codepoint: u32) -> bool;
+    pub fn rui_font_covers(ctx: *mut rui_ctx, font: rui_font, codepoint: u32) -> bool;
     pub fn rui_theme_dark() -> rui_theme;
     pub fn rui_theme_light() -> rui_theme;
     pub fn rui_set_theme(ctx: *mut rui_ctx, theme: *const rui_theme);

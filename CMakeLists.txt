@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
 project(vcts_rayui VERSION 0.1.0 LANGUAGES C CXX)
 include(FetchContent)
+if(POLICY CMP0135) # extracted archives get the extraction time, so a changed pin rebuilds
+  cmake_policy(SET CMP0135 NEW)
+endif()
 
 option(RAYUI_BACKEND_RAYLIB "Build the raylib window/render backend" ON)
 option(RAYUI_TRAY "Build the native tray module (Win32, or Linux StatusNotifierItem over libdbus)" ON)
@@ -30,7 +33,12 @@ set(SUPPORT_MODULE_RAUDIO OFF CACHE BOOL "" FORCE)
 set(SUPPORT_SCREEN_CAPTURE OFF CACHE BOOL "" FORCE)
 set(SUPPORT_GIF_RECORDING OFF CACHE BOOL "" FORCE)
 set(SUPPORT_AUTOMATION_EVENTS OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(raylib GIT_REPOSITORY https://github.com/raysan5/raylib.git GIT_TAG 5.5 GIT_SHALLOW TRUE)
+# raylib 5.5 (tag 5.5 = commit c1ab645c), pinned by the SHA-256 of the source archive: a tag can be moved, the hash
+# cannot, and an archive avoids git's path-length limit on Windows. raylib publishes no source tarball, so this is
+# GitHub's archive of the commit.
+FetchContent_Declare(raylib
+  URL https://github.com/raysan5/raylib/archive/c1ab645ca298a2801097931d1079b10ff7eb9df8.tar.gz
+  URL_HASH SHA256=be3443c3fb97f7cbd18ae3f0ea2a73e6c1486128df33b639dce7e44070fc285d)
 if(RAYUI_BACKEND_RAYLIB)
   FetchContent_MakeAvailable(raylib)
 else()
@@ -43,8 +51,12 @@ set(RAYUI_STB_DIR ${raylib_SOURCE_DIR}/src/external) # stb_image(_write) for the
 
 # HarfBuzz (Old MIT licence): shaping, variable-font instances and glyph outlines. Compiled as its single-file
 # amalgamation with a lean configuration (src/core/rui-hb-config.h); its heap goes through counting hooks. Set
-# FETCHCONTENT_SOURCE_DIR_HARFBUZZ to use a local checkout of the same tag.
-FetchContent_Declare(harfbuzz GIT_REPOSITORY https://github.com/harfbuzz/harfbuzz.git GIT_TAG 15.2.0 GIT_SHALLOW TRUE)
+# FETCHCONTENT_SOURCE_DIR_HARFBUZZ to use a local checkout of the same release. Pinned by the SHA-256 of the
+# release tarball HarfBuzz publishes (tag 15.2.0 = commit ed51d202). A git clone of it failed on Windows when the
+# build folder was deep (cargo's target folder): its test files' names exceed the 260-character path limit.
+FetchContent_Declare(harfbuzz
+  URL https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz
+  URL_HASH SHA256=e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb)
 FetchContent_GetProperties(harfbuzz)
 if(NOT harfbuzz_POPULATED)
   FetchContent_Populate(harfbuzz)
