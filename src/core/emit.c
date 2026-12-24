@@ -129,27 +129,29 @@ static void stroke_rect(rui_ctx *ctx, irect clip, irect r, int radius, int bw, u
 }
 
 /* ---- text ----------------------------------------------------------------------------------------------------- */
-static void glyph_run(rui_ctx *ctx, irect clip, rui_font font, float size_px, const char *s, size_t len, float pen,
-                      int32_t baseline, uint32_t color) {
-    for (size_t i = 0; i < len;) {
-        uint32_t cp = rui__utf8_decode(s, len, &i);
-        if (cp == '\n') continue;
-        const rui_glyph_lookup *g = rui__lookup_glyph(ctx, font, cp);
-        if (g->font < 0) break;
-        float adv = g->advance * rui__font_scale(ctx, g->font, size_px);
-        if (cp != ' ') {
-            /* subpixel positioning: the glyph is rasterized at the pen's quarter-pixel phase and placed on whole pixels,
-             * so spacing follows the font's advances instead of accumulating rounding */
-            float fl = floorf(pen);
-            int phase = (int)lroundf((pen - fl) * 4.0f);
-            if (phase == 4) { phase = 0; fl += 1.0f; }
-            const rui_sprite *sp = rui__glyph_sprite(ctx, g->font, g->glyph, size_px, phase);
-            if (sp && sp->w) {
-                int32_t gx = (int32_t)fl + sp->ox, gy = baseline + sp->oy;
-                quad(ctx, clip, gx, gy, gx + sp->w, gy + sp->h, sp->x, sp->y, sp->x + sp->w, sp->y + sp->h, color);
-            }
+static void glyph_run(rui_ctx *ctx, irect clip, rui_font font, float size_px, float track, const char *s, size_t len,
+                      float pen, int32_t baseline, uint32_t color) {
+    rui_gi it;
+    rui__gi_init(&it, ctx, font, track, s, len);
+    size_t at, end;
+    const rui_sglyph *g;
+    bool first = true;
+    while ((g = rui__gi_next(&it, &at, &end))) {
+        if (g->font == RUI_GLYPH_NEWLINE) continue;
+        if (g->first && !first) pen += track * size_px; /* letter spacing between clusters */
+        first = false;
+        /* subpixel positioning: the glyph is rasterized at the pen's quarter-pixel phase and placed on whole pixels,
+         * so spacing follows the shaped advances instead of accumulating rounding */
+        float gxf = pen + g->dx * size_px;
+        float fl = floorf(gxf);
+        int phase = (int)lroundf((gxf - fl) * 4.0f);
+        if (phase == 4) { phase = 0; fl += 1.0f; }
+        const rui_sprite *sp = rui__glyph_sprite(ctx, g->font, g->gid, size_px, phase);
+        if (sp && sp->w) {
+            int32_t gx = (int32_t)fl + sp->ox, gy = baseline + sp->oy - (int32_t)lroundf(g->dy * size_px);
+            quad(ctx, clip, gx, gy, gx + sp->w, gy + sp->h, sp->x, sp->y, sp->x + sp->w, sp->y + sp->h, color);
         }
-        pen += adv;
+        pen += g->adv * size_px;
     }
 }
 
@@ -173,11 +175,11 @@ static void emit_text(rui_ctx *ctx, const rui_node *n, irect clip) {
         size_t at = 0, next = 0;
         rui_color sc = rui_get_style(ctx, RUI_STYLE_INPUT)->accent.bg;
         for (int line = 0; at < n->text_len && line < 10000; line++) {
-            size_t end = rui__wrap_line(ctx, font, n->font_size, n->text, n->text_len, at, RUI_MAX(n->w, n->font_size), &next);
+            size_t end = rui__wrap_line(ctx, font, n->font_size, n->tracking, n->text, n->text_len, at, RUI_MAX(n->w, n->font_size), &next);
             int lo = RUI_MAX(a, (int)at), hi = RUI_MIN(b, (int)(next > end ? next : end));
             if (hi > lo) {
-                float xa = x0 + rui__measure(ctx, font, size_px, n->text + at, (size_t)lo - at);
-                float xb = x0 + rui__measure(ctx, font, size_px, n->text + at, (size_t)RUI_MIN(hi, (int)end) - at);
+                float xa = x0 + rui__measure(ctx, font, size_px, n->tracking, n->text + at, (size_t)lo - at);
+                float xb = x0 + rui__measure(ctx, font, size_px, n->tracking, n->text + at, (size_t)RUI_MIN(hi, (int)end) - at);
                 if (hi > (int)end) xb += size_px * 0.3f; /* the selected break */
                 int32_t y0 = (int32_t)lroundf(top + lh * (float)line), y1 = (int32_t)lroundf(top + lh * (float)(line + 1));
                 solid(ctx, clip, (int32_t)lroundf(xa), y0, (int32_t)lroundf(xb), y1, pack(sc));
@@ -190,13 +192,13 @@ static void emit_text(rui_ctx *ctx, const rui_node *n, irect clip) {
         int32_t ly0 = base, ly1 = base + (int32_t)lroundf(asc - desc);
         if (sel_a != sel_b) {
             int a = RUI_MIN(sel_a, sel_b), b = RUI_MAX(sel_a, sel_b);
-            float xa = x0 + rui__measure(ctx, font, size_px, n->text, (size_t)a);
-            float xb = x0 + rui__measure(ctx, font, size_px, n->text, (size_t)b);
+            float xa = x0 + rui__measure(ctx, font, size_px, n->tracking, n->text, (size_t)a);
+            float xb = x0 + rui__measure(ctx, font, size_px, n->tracking, n->text, (size_t)b);
             rui_color sc = rui_get_style(ctx, RUI_STYLE_INPUT)->accent.bg;
             solid(ctx, clip, (int32_t)lroundf(xa), ly0, (int32_t)lroundf(xb), ly1, pack(sc));
         }
         if (caret >= 0) {
-            float xc = x0 + rui__measure(ctx, font, size_px, n->text, (size_t)caret);
+            float xc = x0 + rui__measure(ctx, font, size_px, n->tracking, n->text, (size_t)caret);
             int32_t cx = (int32_t)lroundf(xc), cw = RUI_MAX(1, (int32_t)lroundf(ctx->scale));
             solid(ctx, clip, cx, ly0, cx + cw, ly1, pack(ctx->theme.color[RUI_C_TEXT]));
             ctx->caret_rect.x = (float)cx / ctx->scale; ctx->caret_rect.y = (float)ly0 / ctx->scale;
@@ -209,12 +211,12 @@ static void emit_text(rui_ctx *ctx, const rui_node *n, irect clip) {
         size_t at = 0, next = 0;
         int line = 0;
         while (at < n->text_len && line < 10000) {
-            size_t end = rui__wrap_line(ctx, font, n->font_size, n->text, n->text_len, at, RUI_MAX(n->w, n->font_size), &next);
-            float lw = rui__measure(ctx, font, size_px, n->text + at, end - at);
+            size_t end = rui__wrap_line(ctx, font, n->font_size, n->tracking, n->text, n->text_len, at, RUI_MAX(n->w, n->font_size), &next);
+            float lw = rui__measure(ctx, font, size_px, n->tracking, n->text + at, end - at);
             float pen = x0 + (n->text_align == RUI_ALIGN_CENTER ? (avail - lw) * 0.5f : n->text_align == RUI_ALIGN_END ? avail - lw : 0);
             int32_t baseline = (int32_t)lroundf(top + lh * (float)line + (lh - (asc - desc)) * 0.5f + asc);
             if ((float)baseline - asc > (float)clip.y1) break;
-            glyph_run(ctx, clip, font, size_px, n->text + at, end - at, pen, baseline, color);
+            glyph_run(ctx, clip, font, size_px, n->tracking, n->text + at, end - at, pen, baseline, color);
             line++;
             if (next <= at) break;
             at = next;
@@ -223,23 +225,23 @@ static void emit_text(rui_ctx *ctx, const rui_node *n, irect clip) {
     }
 
     int32_t baseline = (int32_t)lroundf(top + (lh - (asc - desc)) * 0.5f + asc);
-    float tw = rui__measure(ctx, font, size_px, n->text, n->text_len);
+    float tw = rui__measure(ctx, font, size_px, n->tracking, n->text, n->text_len);
     if (n->overflow == RUI_TEXT_ELIDE && tw > avail + 0.5f && n->caret < 0) {
         static const char ell[] = "\xE2\x80\xA6"; /* U+2026 */
         const rui_glyph_lookup *g = rui__lookup_glyph(ctx, font, 0x2026);
         const char *e = g->glyph ? ell : "...";
-        size_t elen = g->glyph ? 3 : 3;
-        float ew = rui__measure(ctx, font, size_px, e, elen);
-        size_t keep = rui__fit_bytes(ctx, font, size_px, n->text, n->text_len, avail - ew);
+        size_t elen = 3;
+        float ew = rui__measure(ctx, font, size_px, n->tracking, e, elen);
+        size_t keep = rui__fit_bytes(ctx, font, size_px, n->tracking, n->text, n->text_len, avail - ew);
         while (keep > 0 && n->text[keep - 1] == ' ') keep--;
-        float kw = rui__measure(ctx, font, size_px, n->text, keep);
-        glyph_run(ctx, clip, font, size_px, n->text, keep, x0, baseline, color);
-        glyph_run(ctx, clip, font, size_px, e, elen, x0 + kw, baseline, color);
+        float kw = rui__measure(ctx, font, size_px, n->tracking, n->text, keep);
+        glyph_run(ctx, clip, font, size_px, n->tracking, n->text, keep, x0, baseline, color);
+        glyph_run(ctx, clip, font, size_px, n->tracking, e, elen, x0 + kw, baseline, color);
         return;
     }
     float pen = x0;
     if (tw < avail) pen += n->text_align == RUI_ALIGN_CENTER ? (avail - tw) * 0.5f : n->text_align == RUI_ALIGN_END ? avail - tw : 0;
-    glyph_run(ctx, clip, font, size_px, n->text, n->text_len, pen, baseline, color);
+    glyph_run(ctx, clip, font, size_px, n->tracking, n->text, n->text_len, pen, baseline, color);
 }
 
 /* ---- scrollbars ----------------------------------------------------------------------------------------------- */
@@ -583,7 +585,7 @@ void rui_draw_text(rui_ctx *ctx, float x, float y, const char *utf8, const rui_t
     tmp.overflow = RUI_TEXT_CLIP;
     tmp.caret = -1;
     tmp.x = x; tmp.y = y;
-    tmp.w = rui__measure(ctx, rui__role_font(ctx, tmp.font_role), tmp.font_size, utf8, tmp.text_len) + 1;
+    tmp.w = rui__measure(ctx, rui__font_index(ctx, tmp.font_handle, tmp.font_role), tmp.font_size, tmp.tracking, utf8, tmp.text_len) + 1;
     tmp.h = tmp.font_size * ctx->theme.line_height;
     tmp.fit_h = tmp.h;
     emit_text(ctx, &tmp, paint_clip(ctx));

@@ -17,8 +17,9 @@ static void build(rui_ctx *ui, void *user) {
 int main(void) {
     rui_ctx *ui = rui_create(NULL);
     rui_theme t = rui_theme_dark();
-    t.font[RUI_F_BODY] = rui_font_add_file(ui, RAYUI_FONT_DIR "/MonaSans-Regular.ttf", 0);
-    t.font[RUI_F_STRONG] = rui_font_add_file(ui, RAYUI_FONT_DIR "/MonaSans-SemiBold.ttf", 0);
+    rui_font mona = rui_font_add_file(ui, RAYUI_FONT_DIR "/MonaSans-Variable.ttf", 0); /* variable: wght 200-900 */
+    t.font[RUI_F_BODY] = rui_font_variant(ui, mona, &(rui_font_axis){ RUI_AXIS_WEIGHT, 400 }, 1, NULL);
+    t.font[RUI_F_STRONG] = rui_font_variant(ui, mona, &(rui_font_axis){ RUI_AXIS_WEIGHT, 600 }, 1, NULL);
     rui_set_theme(ui, &t);
     state s = { 0 };
     if (rui_window_open(ui, &(rui_window_desc){ .title = "Demo", .width = 360, .height = 240 }))

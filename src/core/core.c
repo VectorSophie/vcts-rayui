@@ -50,6 +50,7 @@ rui_config rui_config_default(void) {
     c.glyph_slots = 4096;
     c.atlas_min = 512;
     c.atlas_max = 1024;
+    c.shape_glyphs = 16384;
     return c;
 }
 
@@ -556,7 +557,7 @@ void rui_box_begin(rui_ctx *ctx, rui_id id, const rui_box *b) {
     n->flags = b->flags;
     if (n->flags & RUI_BOX_SCROLL) n->flags |= RUI_BOX_CLIP;
     if (n->flags & RUI_BOX_FLOATING) { n->anchor.x = b->anchor_x; n->anchor.y = b->anchor_y; }
-    if (id && (n->flags & (RUI_BOX_SCROLL | RUI_BOX_HIT | RUI_BOX_FOCUSABLE | RUI_BOX_FLOATING))) {
+    if (id) { /* any box with an id keeps state, so rui_get_rect answers for application boxes too */
         rui_state *s = rui__state(ctx, id);
         if (s && (n->flags & RUI_BOX_SCROLL)) {
             float maxs = RUI_MAX(0.0f, s->content_h - s->view_h);
@@ -746,6 +747,9 @@ rui_frame_result rui_end_frame(rui_ctx *ctx) {
     st->atlas_size = ctx->atlas_size;
     st->bytes_reserved = ctx->reserved;
     if (ctx->arena[ctx->cur].high > st->arena_high_water) st->arena_high_water = ctx->arena[ctx->cur].high;
+    st->shape_hits = ctx->shape_hits;
+    st->shape_misses = ctx->shape_misses;
+    st->text_heap_bytes = rui__text_heap_bytes();
     st->frames++;
     if (r.changed) st->frames_changed++;
     return r;

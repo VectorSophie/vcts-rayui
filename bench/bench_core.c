@@ -115,9 +115,10 @@ static void run(const scene *s, int frames, bool csv, rui_config cfg, bool rende
     swr_image img = { 0 };
     int warm = 30, changed = 0;
     size_t allocs_before = 0;
+    uint64_t miss_before = 0, hit_before = 0;
     double sw_total = 0;
     for (int f = -warm; f < frames; f++) {
-        if (f == 0) allocs_before = g_allocs;
+        if (f == 0) { rui_stats s0 = rui_get_stats(ctx); allocs_before = g_allocs; miss_before = s0.shape_misses; hit_before = s0.shape_hits; }
         if (f >= 0) s->input(ctx, f, NULL); /* warm-up frames see no input */
         time += 1.0 / 60.0;
         double t0 = now_ms();
@@ -133,13 +134,15 @@ static void run(const scene *s, int frames, bool csv, rui_config cfg, bool rende
     qsort(t, (size_t)frames, sizeof *t, cmp_d);
     double med = t[frames / 2], p99 = t[(int)(frames * 0.99)], mx = t[frames - 1];
     if (csv)
-        printf("%s,%.4f,%.4f,%.4f,%d,%zu,%u,%u,%u,%u,%.2f,%.2f\n", s->name, med, p99, mx, changed, allocs, st.nodes, st.quads,
-               st.atlas_size, st.atlas_resets, (double)st.bytes_reserved / 1048576.0, (double)g_peak / 1048576.0);
+        printf("%s,%.4f,%.4f,%.4f,%d,%zu,%u,%u,%u,%u,%.2f,%.2f,%.2f,%.2f\n", s->name, med, p99, mx, changed, allocs, st.nodes,
+               st.quads, st.atlas_size, st.atlas_resets, (double)st.bytes_reserved / 1048576.0, (double)g_peak / 1048576.0,
+               (double)(st.shape_misses - miss_before) / frames, (double)(st.shape_hits - hit_before) / frames);
     else
         printf("%-22s median %7.3f ms  p99 %7.3f ms  max %7.3f ms  changed %4d/%d  allocs %zu  nodes %4u  quads %5u  "
-               "atlas %4u resets %3u  mem %.2f MiB (peak %.2f)%s\n",
+               "atlas %4u resets %3u  mem %.2f MiB (peak %.2f)  shape miss/hit per frame %.1f/%.0f\n",
                s->name, med, p99, mx, changed, frames, allocs, st.nodes, st.quads, st.atlas_size, st.atlas_resets,
-               (double)st.bytes_reserved / 1048576.0, (double)g_peak / 1048576.0, render ? "" : "");
+               (double)st.bytes_reserved / 1048576.0, (double)g_peak / 1048576.0,
+               (double)(st.shape_misses - miss_before) / frames, (double)(st.shape_hits - hit_before) / frames);
     if (render && changed) printf("%-22s software raster of changed frames: %.3f ms average (reference only)\n", "", sw_total / changed);
     swr_free(&img);
     free(t);
@@ -162,7 +165,7 @@ int main(int argc, char **argv) {
         { "wrapped_text_40", NULL, text_input_scroll, text_build },
         { "million_row_list", NULL, million_input, million_build },
     };
-    if (csv) printf("scene,median_ms,p99_ms,max_ms,changed,allocs,nodes,quads,atlas,resets,core_mib,peak_mib\n");
+    if (csv) printf("scene,median_ms,p99_ms,max_ms,changed,allocs,nodes,quads,atlas,resets,core_mib,peak_mib,shape_miss,shape_hit\n");
     rui_config cfg = rui_config_default();
     for (size_t i = 0; i < sizeof scenes / sizeof scenes[0]; i++) run(&scenes[i], frames, csv, cfg, render);
     /* glyph churn: every frame draws 480 new Hangul syllables into a 512..1024 atlas, forcing resets */

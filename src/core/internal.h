@@ -7,7 +7,7 @@
 #include <math.h>
 #include <string.h>
 
-#define RUI_MAX_FONTS      16
+#define RUI_MAX_FONTS      64
 #define RUI_ID_STACK       32
 #define RUI_PARENT_STACK   64
 #define RUI_EVENT_QUEUE    512   /* input events between frames; when full, moves go first, buttons and keys last */
@@ -41,7 +41,31 @@ void *rui__arena_alloc(rui_arena *a, size_t size); /* NULL on overflow (counted)
 char *rui__arena_strdup(rui_arena *a, const char *s, size_t len);
 
 /* ---- fonts ---------------------------------------------------------------------------------------------------- */
-typedef struct rui_font_slot rui_font_slot; /* defined in text.c (wraps stbtt_fontinfo) */
+typedef struct rui_font_slot rui_font_slot; /* defined in text.c (a HarfBuzz font instance) */
+
+/* One shaped glyph. Clusters are byte ranges relative to the shaped chunk; advances and offsets are in em. The first
+ * glyph of a cluster carries the cluster's total advance, so measuring and line breaking walk clusters. */
+typedef struct {
+    uint16_t gid;
+    uint8_t  font;        /* internal font index; RUI_GLYPH_NEWLINE for a line break */
+    uint8_t  first;       /* first glyph of its cluster */
+    uint16_t cluster, cluster_end;
+    float    adv, dx, dy, cluster_adv;
+} rui_sglyph;
+#define RUI_GLYPH_NEWLINE 0xFF
+
+typedef struct { uint64_t key; uint32_t first, count, gen; } rui_shape_entry;
+
+/* Walks the shaped glyphs of a string, shaping it chunk by chunk through the cache. */
+typedef struct {
+    rui_ctx          *ctx;
+    int               font;
+    const char       *s;
+    size_t            len, pos, chunk, chunk_end;
+    const rui_sglyph *g;
+    uint32_t          n, i;
+    bool              have_chunk, spaced;
+} rui_gi;
 
 /* ---- nodes ---------------------------------------------------------------------------------------------------- */
 enum { RUI_NODE_BOX, RUI_NODE_TEXT, RUI_NODE_SPRITE, RUI_NODE_SPACER, RUI_NODE_CUSTOM, RUI_NODE_IMAGE };
@@ -195,6 +219,16 @@ struct rui_ctx {
     int              font_count;
     rui_glyph_lookup glyph_lookup[RUI_GLYPH_LOOKUP];
     uint32_t         glyph_lookup_used;
+    /* text engine, allocated with the first font (text.c) */
+    void            *hb_buffer, *hb_draw;
+    rui_sglyph      *shape_glyphs;
+    uint32_t         shape_cap, shape_head, shape_gen;
+    rui_shape_entry *shape_tab;
+    uint32_t         shape_tab_mask, shape_tab_used;
+    uint64_t         shape_hits, shape_misses;
+    uint32_t         font_gen;    /* bumped when a face is replaced */
+    rui_pt          *glyph_pts;   /* outline scratch for rasterizing one glyph */
+    int             *glyph_counts;
     rui_sprite *sprites;
     uint32_t    sprite_mask, sprite_used;
     uint8_t    *atlas;            /* 8-bit coverage */
@@ -309,17 +343,21 @@ uint32_t rui__utf8_decode(const char *s, size_t len, size_t *i);
 size_t   rui__utf8_encode(uint32_t cp, char out[4]);
 rui_font rui__role_font(const rui_ctx *ctx, int role);  /* internal index (0-based, -1 none) */
 int      rui__font_index(const rui_ctx *ctx, rui_font handle, int role);
-float    rui__measure(rui_ctx *ctx, rui_font font, float size, const char *s, size_t len);
+/* Width of s[0..len) shaped as one string; track: letter spacing in em added after each cluster. */
+float    rui__measure(rui_ctx *ctx, rui_font font, float size, float track, const char *s, size_t len);
+void     rui__gi_init(rui_gi *it, rui_ctx *ctx, int font, float track, const char *s, size_t len);
+const rui_sglyph *rui__gi_next(rui_gi *it, size_t *at, size_t *end); /* NULL at the end; at/end: cluster bytes */
+void     rui__atlas_reset(rui_ctx *ctx);
+size_t   rui__text_heap_bytes(void);
 void     rui__font_vmetrics(rui_ctx *ctx, rui_font font, float size, float *ascent, float *descent);
 const rui_glyph_lookup *rui__lookup_glyph(rui_ctx *ctx, rui_font font, uint32_t cp);
-float    rui__font_scale(rui_ctx *ctx, int font, float size_px);
 void     rui__fonts_free(rui_ctx *ctx);
 /* Byte offset where text of `max_w` ends (whole codepoints). */
-size_t   rui__fit_bytes(rui_ctx *ctx, rui_font font, float size, const char *s, size_t len, float max_w);
+size_t   rui__fit_bytes(rui_ctx *ctx, rui_font font, float size, float track, const char *s, size_t len, float max_w);
 /* Next line of word-wrapped text starting at `start`; returns the byte end of the line and sets *next to the start of
  * the following line (skipping the break). */
-size_t   rui__wrap_line(rui_ctx *ctx, rui_font font, float size, const char *s, size_t len, size_t start, float max_w,
-                        size_t *next);
+size_t   rui__wrap_line(rui_ctx *ctx, rui_font font, float size, float track, const char *s, size_t len, size_t start,
+                        float max_w, size_t *next);
 
 /* atlas.c */
 bool              rui__atlas_init(rui_ctx *ctx);

@@ -53,6 +53,8 @@ typedef struct {
     uint32_t glyph_slots;       /* cached glyph/sprite entries, power of two (default 4096) */
     uint32_t atlas_min;         /* initial atlas edge in pixels (default 512) */
     uint32_t atlas_max;         /* largest atlas edge; when full at this size the atlas is cleared (default 1024) */
+    uint32_t shape_glyphs;      /* shaped-text cache, in glyph records of 24 bytes (default 16384); allocated with the
+                                   first font */
     void *(*alloc)(size_t size, void *user); /* NULL: malloc/free */
     void  (*free)(void *ptr, void *user);
     void   *alloc_user;
@@ -65,8 +67,14 @@ void       rui_destroy(rui_ctx *ctx);         /* NULL-safe; frees everything the
 /* ---------------------------------------------------------------------------------------------------------------- */
 /* Fonts                                                                                                            */
 
-/* Registers a TrueType/OpenType (CFF) font. With copy=false the caller keeps the bytes alive until rui_destroy().
- * index selects a face inside a .ttc collection (0 otherwise). Returns RUI_NO_FONT if the data is not a font. */
+/* Fonts. Text is shaped with HarfBuzz (kerning, ligatures, marks, Hangul and Indic shaping) and rasterized from the
+ * font's outlines, so static and variable TrueType/OpenType (glyf and CFF/CFF2) fonts render as designed. WOFF/WOFF2
+ * are not read: ship the TTF/OTF.
+ *
+ * Registers a font face. A handle names one instance of a face; the first is the face's default instance (for a
+ * variable font, the default axis values, which may be a light weight: see rui_font_variant). With copy=false the
+ * caller keeps the bytes alive until rui_destroy(). index selects a face inside a .ttc collection (0 otherwise).
+ * Returns RUI_NO_FONT if the data is not a font. Up to 64 handles per context. */
 rui_font rui_font_add_memory(rui_ctx *ctx, const void *data, size_t size, int index, bool copy);
 /* The file is memory-mapped (read-only), not copied: only pages holding glyphs that are drawn become resident, which
  * matters for 15-20 MB CJK fonts. UTF-8 path. */
@@ -77,6 +85,36 @@ rui_font rui_font_add_file(rui_ctx *ctx, const char *path, int index);
 rui_font rui_font_add_system_fallback(rui_ctx *ctx);
 /* Glyphs missing from `font` are looked up in `fallback`, then in its fallback, and so on (cycles are ignored). */
 bool     rui_font_set_fallback(rui_ctx *ctx, rui_font font, rui_font fallback);
+
+/* Variable-font axes (and OpenType features) as a new handle sharing the face's data: one handle per weight, width
+ * or feature set the application uses. Axes not listed keep their default; values are clamped by the font. Features
+ * use CSS/HarfBuzz syntax, comma-separated, e.g. "tnum" or "-liga,ss01" (NULL: the font's defaults). The variant
+ * starts with the base handle's fallback. Works on static fonts too (features only). */
+typedef struct { uint32_t tag; float value; } rui_font_axis;
+#define RUI_TAG(a, b, c, d) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
+#define RUI_AXIS_WEIGHT RUI_TAG('w', 'g', 'h', 't')
+#define RUI_AXIS_WIDTH  RUI_TAG('w', 'd', 't', 'h')
+#define RUI_AXIS_SLANT  RUI_TAG('s', 'l', 'n', 't')
+#define RUI_AXIS_ITALIC RUI_TAG('i', 't', 'a', 'l')
+#define RUI_AXIS_OPSZ   RUI_TAG('o', 'p', 's', 'z')
+rui_font rui_font_variant(rui_ctx *ctx, rui_font base, const rui_font_axis *axes, int naxes, const char *features);
+/* Synthetic emboldening (in em, e.g. 0.02) and slant (horizontal shear, e.g. 0.2) for faces without a bold or
+ * italic, such as a CJK system fallback. 0 and 0 turn them off. */
+bool     rui_font_set_synthetic(rui_ctx *ctx, rui_font font, float bold, float slant);
+/* Replaces the face behind `font`, and behind every variant made from the same face, keeping handles, axes, features
+ * and fallbacks. Cached glyphs and shaped text are dropped. Same ownership rules as rui_font_add_memory. */
+bool     rui_font_replace_memory(rui_ctx *ctx, rui_font font, const void *data, size_t size, int index, bool copy);
+bool     rui_font_replace_file(rui_ctx *ctx, rui_font font, const char *path, int index);
+
+typedef struct {
+    float ascent, descent;  /* above and below the baseline, in pixels at `size` (descent negative) */
+    float line_gap;
+    float units_per_em;
+    int   axis_count;       /* variation axes of the face (0: static) */
+} rui_font_metrics;
+bool     rui_font_get_metrics(rui_ctx *ctx, rui_font font, float size, rui_font_metrics *out);
+/* Whether `font` itself (not its fallbacks) has a glyph for the codepoint. */
+bool     rui_font_has_glyph(rui_ctx *ctx, rui_font font, uint32_t codepoint);
 
 /* ---------------------------------------------------------------------------------------------------------------- */
 /* Theme: typed design tokens. Widgets read only these values; change them between frames to restyle everything.   */
@@ -274,6 +312,8 @@ typedef struct {
     uint32_t layout_passes;        /* 1 normally, 2 when an emit had to restart after an atlas reset */
     size_t   bytes_reserved;       /* everything the context allocated */
     size_t   arena_high_water;     /* largest per-frame arena use seen */
+    uint64_t shape_hits, shape_misses; /* shaped-text cache, since creation */
+    size_t   text_heap_bytes;      /* HarfBuzz heap (faces, fonts, shaping plans): process-wide */
     uint64_t frames, frames_changed;
 } rui_stats;
 
@@ -332,7 +372,7 @@ typedef struct {
 void     rui_box_begin(rui_ctx *ctx, rui_id id, const rui_box *box); /* id may be 0 for anonymous containers */
 void     rui_box_end(rui_ctx *ctx);
 void     rui_spacer(rui_ctx *ctx, rui_size w, rui_size h);
-/* Last frame's rectangle of a widget, in logical units. False if it was not on screen. */
+/* Last frame's rectangle of a widget or of any box built with an id, in logical units. False if it was not on screen. */
 bool     rui_get_rect(const rui_ctx *ctx, rui_id id, rui_rect *out);
 
 /* Pointer interaction for a RUI_BOX_HIT box, resolved against the frame that was on screen. */

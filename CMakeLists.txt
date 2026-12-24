@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(vcts_rayui VERSION 0.1.0 LANGUAGES C)
+project(vcts_rayui VERSION 0.1.0 LANGUAGES C CXX)
 include(FetchContent)
 
 option(RAYUI_BACKEND_RAYLIB "Build the raylib window/render backend" ON)
@@ -18,7 +18,8 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
 # Pinned upstream sources, fetched at configure time, never vendored. raylib (zlib licence) also provides the
-# stb_truetype copy the core compiles privately.
+# GLFW the backend builds against.
+set(RAYUI_STB_DIR ${CMAKE_BINARY_DIR}/_deps/raylib-src/src/external) # stb_image_write for test images
 set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(BUILD_GAMES OFF CACHE BOOL "" FORCE)
 set(CUSTOMIZE_BUILD ON CACHE BOOL "" FORCE)
@@ -39,7 +40,31 @@ else()
     FetchContent_Populate(raylib)
   endif()
 endif()
-set(RAYUI_STB_DIR ${raylib_SOURCE_DIR}/src/external)
+
+# HarfBuzz (Old MIT licence): shaping, variable-font instances and glyph outlines. Compiled as its single-file
+# amalgamation with a lean configuration (src/core/rui-hb-config.h); its heap goes through counting hooks. Set
+# FETCHCONTENT_SOURCE_DIR_HARFBUZZ to use a local checkout of the same tag.
+FetchContent_Declare(harfbuzz GIT_REPOSITORY https://github.com/harfbuzz/harfbuzz.git GIT_TAG 15.2.0 GIT_SHALLOW TRUE)
+FetchContent_GetProperties(harfbuzz)
+if(NOT harfbuzz_POPULATED)
+  FetchContent_Populate(harfbuzz)
+endif()
+add_library(rayui_harfbuzz OBJECT ${harfbuzz_SOURCE_DIR}/src/harfbuzz.cc src/core/hbmem.c)
+target_include_directories(rayui_harfbuzz PRIVATE src/core)
+target_compile_definitions(rayui_harfbuzz PRIVATE HB_CONFIG_OVERRIDE_H="rui-hb-config.h")
+if(NOT WIN32) # pthread mutexes rather than std::mutex, so nothing links libstdc++
+  target_compile_definitions(rayui_harfbuzz PRIVATE HAVE_PTHREAD=1)
+  find_package(Threads REQUIRED)
+  target_link_libraries(rayui_harfbuzz PUBLIC Threads::Threads)
+endif()
+set_target_properties(rayui_harfbuzz PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
+                      POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
+if(MSVC)
+  target_compile_options(rayui_harfbuzz PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/GR- /EHs-c- /utf-8 /bigobj> /W0)
+else()
+  target_compile_options(rayui_harfbuzz PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti -fno-threadsafe-statics>
+                         -w -ffunction-sections -fdata-sections $<$<CONFIG:Release,MinSizeRel>:-Os>)
+endif()
 
 function(rayui_warnings target)
   if(MSVC)
@@ -64,9 +89,11 @@ endfunction()
 # ---- core: renderer-independent, no I/O except optional font file reads -------------------------------------------
 add_library(vcts_rayui_core STATIC
   src/core/core.c src/core/text.c src/core/atlas.c src/core/raster.c src/core/icons.c src/core/layout.c
-  src/core/emit.c src/core/theme.c src/core/widgets.c src/core/input_widget.c src/core/svg.c src/core/style.c src/core/widgets2.c)
+  src/core/emit.c src/core/theme.c src/core/widgets.c src/core/input_widget.c src/core/svg.c src/core/style.c src/core/widgets2.c
+  $<TARGET_OBJECTS:rayui_harfbuzz>)
 target_include_directories(vcts_rayui_core PUBLIC include PRIVATE src/core)
-target_include_directories(vcts_rayui_core SYSTEM PRIVATE ${RAYUI_STB_DIR}) # fetched code: no diagnostics
+target_include_directories(vcts_rayui_core SYSTEM PRIVATE ${harfbuzz_SOURCE_DIR}/src) # fetched code: no diagnostics
+set_target_properties(vcts_rayui_core PROPERTIES LINKER_LANGUAGE C)
 if(NOT MSVC)
   target_link_libraries(vcts_rayui_core PUBLIC m)
 endif()
@@ -117,25 +144,32 @@ endif()
 # ---- fonts for tests and examples (SIL OFL 1.1, downloaded unmodified with their licences) ------------------------
 set(RAYUI_FONT_DIR ${CMAKE_BINARY_DIR}/fonts)
 if(RAYUI_FETCH_FONTS)
-  set(_mona https://raw.githubusercontent.com/github/mona-sans/v2.0.27)
+  # The A3V dashboard's families as upstream variable TTFs (version 2.000, the revision the dashboard's WOFF2 subsets
+  # were made from), unmodified, so no Reserved Font Name issue arises. Weights and widths are axis instances.
+  set(_mona https://raw.githubusercontent.com/github/mona-sans/0d07d5a501a2d8d4ea456fab73aad6b9fda2060a)
+  set(_gf https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl)
   set(_martian https://raw.githubusercontent.com/evilmartians/mono/v1.1.0)
   set(_pretendard https://raw.githubusercontent.com/orioncactus/pretendard/v1.3.9)
-  file(DOWNLOAD ${_mona}/fonts/static/ttf/MonaSans-Regular.ttf ${RAYUI_FONT_DIR}/MonaSans-Regular.ttf
-       EXPECTED_HASH SHA256=ae4eb31f8cd332260a698b6a4391d5fff079e818c152d31d686ac0e1533cc0fa)
-  file(DOWNLOAD ${_mona}/fonts/static/ttf/MonaSans-Medium.ttf ${RAYUI_FONT_DIR}/MonaSans-Medium.ttf
-       EXPECTED_HASH SHA256=e5c608f35644eecba539cc37fdaa6cbe04a28ad780f0cfa85637779bdc7ef414)
-  file(DOWNLOAD ${_mona}/fonts/static/ttf/MonaSans-SemiBold.ttf ${RAYUI_FONT_DIR}/MonaSans-SemiBold.ttf
-       EXPECTED_HASH SHA256=67636cd715fc8637df3d0f215f478af37924fa3f2c9ee0d3ed8f3147211811f2)
-  file(DOWNLOAD ${_mona}/LICENSE ${RAYUI_FONT_DIR}/MonaSans-LICENSE.txt
-       EXPECTED_HASH SHA256=5a7816a9496347d78b9f9e6a702f07dcec3594b35a3d57f891854ba1d5cd7378)
-  file(DOWNLOAD ${_martian}/fonts/ttf/MartianMono-Regular.ttf ${RAYUI_FONT_DIR}/MartianMono-Regular.ttf
-       EXPECTED_HASH SHA256=f3c7b249cb661e92bcd2a7cd15147855a1227904690829865e5213110e3b139a)
-  file(DOWNLOAD ${_martian}/OFL.txt ${RAYUI_FONT_DIR}/MartianMono-OFL.txt
-       EXPECTED_HASH SHA256=ddafd2c3f37ef1d83ef284ca63e159befd3820850c5e9eded14ca52eee92c256)
-  file(DOWNLOAD ${_pretendard}/packages/pretendard/dist/public/static/Pretendard-Regular.otf ${RAYUI_FONT_DIR}/Pretendard-Regular.otf
-       EXPECTED_HASH SHA256=3ffbacde6ab8411f1d2db54bb9b1f0b3ee2a738932033722cf0388c06aed1c93)
-  file(DOWNLOAD ${_pretendard}/LICENSE ${RAYUI_FONT_DIR}/Pretendard-LICENSE.txt
-       EXPECTED_HASH SHA256=d31ddd9f2bed32fd7e302a205cf2380ba0de6529152d239ef99cfb6f261bfc04)
+  function(rayui_font url name hash)
+    file(DOWNLOAD ${url} ${RAYUI_FONT_DIR}/${name} EXPECTED_HASH SHA256=${hash})
+  endfunction()
+  rayui_font(${_mona}/googlefonts/variable/MonaSans%5Bwdth,wght%5D.ttf MonaSans-Variable.ttf
+             fd6e79634b5ae804a45aac7e2e3c2a325b41291fba59034f4732b0135b8475b3)
+  rayui_font(${_mona}/googlefonts/variable/MonaSans-Italic%5Bwdth,wght%5D.ttf MonaSans-Italic-Variable.ttf
+             31e7df54477a3cd46677356ada1d2806bcb4c0dbe3b32987783a74a139d8d064)
+  rayui_font(${_mona}/OFL.txt MonaSans-OFL.txt 9261dcb61fb5e3c587d50d7a9fdae12bc7422d8822d7ac06b8f34550479575de)
+  rayui_font(${_gf}/hubotsans/HubotSans%5Bwdth,wght%5D.ttf HubotSans-Variable.ttf
+             229c7682f64b499668d2f47ac803bbde0b5a63225326c8659ea436748ab29965)
+  rayui_font(${_gf}/hubotsans/OFL.txt HubotSans-OFL.txt 9593ae8ccefcbd9f3dea9e4da74b421ea04da7f597e8e64250f6419fc6032139)
+  rayui_font(${_gf}/chakrapetch/ChakraPetch-SemiBold.ttf ChakraPetch-SemiBold.ttf
+             45264de3204ddbd5fb3e14a2402acd5c630d16650ae5fc221d2c52da46a6734b)
+  rayui_font(${_gf}/chakrapetch/OFL.txt ChakraPetch-OFL.txt 13831d02389d917d22fcfa6c79f98f8acbf61d230add0e73a4d4dc5f3bfb9e56)
+  rayui_font(${_martian}/fonts/variable/MartianMono%5Bwdth,wght%5D.ttf MartianMono-Variable.ttf
+             c3467843ec1c2574b05fbcfd7147c7bfbcf63ddca8fc2bcb9d117f1bfb1b22e7)
+  rayui_font(${_martian}/OFL.txt MartianMono-OFL.txt ddafd2c3f37ef1d83ef284ca63e159befd3820850c5e9eded14ca52eee92c256)
+  rayui_font(${_pretendard}/packages/pretendard/dist/public/static/Pretendard-Regular.otf Pretendard-Regular.otf
+             3ffbacde6ab8411f1d2db54bb9b1f0b3ee2a738932033722cf0388c06aed1c93)
+  rayui_font(${_pretendard}/LICENSE Pretendard-LICENSE.txt d31ddd9f2bed32fd7e302a205cf2380ba0de6529152d239ef99cfb6f261bfc04)
 endif()
 
 if(RAYUI_TESTS)

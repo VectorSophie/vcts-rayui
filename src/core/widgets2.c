@@ -118,14 +118,14 @@ static size_t next_cp(const char *s, size_t len, size_t i) {
 }
 
 /* byte offset under (x, y) inside text laid out at rect r with the node's wrapping */
-static size_t text_hit(rui_ctx *ctx, const char *s, size_t len, int font, float size, float lh, bool wrap, rui_rect r,
+static size_t text_hit(rui_ctx *ctx, const char *s, size_t len, int font, float size, float track, float lh, bool wrap, rui_rect r,
                        float x, float y) {
     size_t at = 0, end = len, next = len;
     if (wrap) {
         int line = (int)((y - r.y) / lh);
         if (line < 0) return 0;
         for (int l = 0; at < len; l++) {
-            end = rui__wrap_line(ctx, font, size, s, len, at, RUI_MAX(r.w, size), &next);
+            end = rui__wrap_line(ctx, font, size, track, s, len, at, RUI_MAX(r.w, size), &next);
             if (l == line) break;
             if (next <= at) break;
             at = next;
@@ -133,9 +133,9 @@ static size_t text_hit(rui_ctx *ctx, const char *s, size_t len, int font, float 
         }
     }
     float dx = x - r.x;
-    size_t k = at + rui__fit_bytes(ctx, font, size, s + at, end - at, RUI_MAX(0.0f, dx));
+    size_t k = at + rui__fit_bytes(ctx, font, size, track, s + at, end - at, RUI_MAX(0.0f, dx));
     if (k < end) { /* nearer to the next boundary? */
-        float a = rui__measure(ctx, font, size, s + at, k - at), b = rui__measure(ctx, font, size, s + at, next_cp(s, len, k) - at);
+        float a = rui__measure(ctx, font, size, track, s + at, k - at), b = rui__measure(ctx, font, size, track, s + at, next_cp(s, len, k) - at);
         if (dx - a > b - dx) k = next_cp(s, len, k);
     }
     return k;
@@ -159,7 +159,7 @@ void rui_text_selectable(rui_ctx *ctx, const char *id_label, const char *utf8, c
     if (a < 0 || (size_t)a > len) a = 0;
     if (c < 0 || (size_t)c > len) c = 0;
     if (st && font >= 0 && (in.pressed || in.held) && st->rect.w > 0) {
-        size_t k = text_hit(ctx, utf8, len, font, size, lh, wrap, st->rect, ctx->mouse_x, ctx->mouse_y);
+        size_t k = text_hit(ctx, utf8, len, font, size, ts.tracking, lh, wrap, st->rect, ctx->mouse_x, ctx->mouse_y);
         c = (int32_t)k;
         if (in.pressed) a = c;
         if (in.double_clicked) { /* select the word under the pointer */

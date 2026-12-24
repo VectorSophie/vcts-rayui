@@ -68,11 +68,11 @@ bool rui_text_input(rui_ctx *ctx, const char *id_label, char *buf, size_t cap, c
     /* pointer: place the caret where the press landed, extend while dragging */
     if (st && (in.pressed || in.held) && font >= 0 && !opts->password) {
         float x = ctx->mouse_x - (st->rect.x + pad) + st->scroll_x;
-        int32_t at = (int32_t)rui__fit_bytes(ctx, font, size, buf, len, RUI_MAX(0.0f, x));
+        int32_t at = (int32_t)rui__fit_bytes(ctx, font, size, ss->tracking, buf, len, RUI_MAX(0.0f, x));
         if ((size_t)at < len) { /* nearer to the next boundary? */
-            float a = rui__measure(ctx, font, size, buf, (size_t)at);
+            float a = rui__measure(ctx, font, size, ss->tracking, buf, (size_t)at);
             size_t nx = next_cp(buf, len, (size_t)at);
-            float b = rui__measure(ctx, font, size, buf, nx);
+            float b = rui__measure(ctx, font, size, ss->tracking, buf, nx);
             if (x - a > b - x) at = (int32_t)nx;
         }
         caret = at;
@@ -147,11 +147,11 @@ bool rui_text_input(rui_ctx *ctx, const char *id_label, char *buf, size_t cap, c
     float scroll_x = st ? st->scroll_x : 0;
     if (st && font >= 0 && st->rect.w > 0) {
         float view = st->rect.w - 2 * pad;
-        float cx = opts->password ? rui__measure(ctx, font, size, "\xE2\x80\xA2", 3) * (float)cp_count(buf, (size_t)caret)
-                                  : rui__measure(ctx, font, size, buf, (size_t)caret);
+        float cx = opts->password ? rui__measure(ctx, font, size, ss->tracking, "\xE2\x80\xA2", 3) * (float)cp_count(buf, (size_t)caret)
+                                  : rui__measure(ctx, font, size, ss->tracking, buf, (size_t)caret);
         if (cx - scroll_x > view) scroll_x = cx - view;
         if (cx < scroll_x) scroll_x = cx;
-        float total = rui__measure(ctx, font, size, buf, len);
+        float total = rui__measure(ctx, font, size, ss->tracking, buf, len);
         if (total - scroll_x < view) scroll_x = RUI_MAX(0.0f, total - view);
     }
     if (st) { st->caret = caret; st->sel_anchor = anchor; st->scroll_x = scroll_x; }

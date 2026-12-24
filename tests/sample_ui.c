@@ -14,21 +14,31 @@ void sample_state_init(sample_state *s, int rows) {
     s->rows = rows;
 }
 
+/* The A3V families: Mona Sans (body 400, strong 600), Hubot Sans (display 600 at width 108), Martian Mono (400 at
+ * width 100, as the dashboard ships it), Pretendard for Hangul and Kana. */
 bool sample_fonts(rui_ctx *ctx, const char *dir) {
     char p[512];
     if (!dir) dir = RAYUI_FONT_DIR;
-    snprintf(p, sizeof p, "%s/MonaSans-Regular.ttf", dir);
-    rui_font body = rui_font_add_file(ctx, p, 0);
-    snprintf(p, sizeof p, "%s/MonaSans-SemiBold.ttf", dir);
-    rui_font strong = rui_font_add_file(ctx, p, 0);
-    snprintf(p, sizeof p, "%s/MartianMono-Regular.ttf", dir);
-    rui_font mono = rui_font_add_file(ctx, p, 0);
+    snprintf(p, sizeof p, "%s/MonaSans-Variable.ttf", dir);
+    rui_font mona = rui_font_add_file(ctx, p, 0);
+    snprintf(p, sizeof p, "%s/HubotSans-Variable.ttf", dir);
+    rui_font hubot = rui_font_add_file(ctx, p, 0);
+    snprintf(p, sizeof p, "%s/MartianMono-Variable.ttf", dir);
+    rui_font martian = rui_font_add_file(ctx, p, 0);
     snprintf(p, sizeof p, "%s/Pretendard-Regular.otf", dir);
     rui_font cjk = rui_font_add_file(ctx, p, 0);
-    if (body == RUI_NO_FONT || strong == RUI_NO_FONT || mono == RUI_NO_FONT) return false;
-    if (cjk != RUI_NO_FONT) { rui_font_set_fallback(ctx, body, cjk); rui_font_set_fallback(ctx, strong, cjk); rui_font_set_fallback(ctx, mono, cjk); }
+    if (mona == RUI_NO_FONT || hubot == RUI_NO_FONT || martian == RUI_NO_FONT) return false;
+    rui_font body = rui_font_variant(ctx, mona, &(rui_font_axis){ RUI_AXIS_WEIGHT, 400 }, 1, NULL);
+    rui_font strong = rui_font_variant(ctx, mona, &(rui_font_axis){ RUI_AXIS_WEIGHT, 600 }, 1, NULL);
+    rui_font display = rui_font_variant(ctx, hubot, (rui_font_axis[]){ { RUI_AXIS_WEIGHT, 600 }, { RUI_AXIS_WIDTH, 108 } }, 2, NULL);
+    rui_font mono = rui_font_variant(ctx, martian, (rui_font_axis[]){ { RUI_AXIS_WEIGHT, 400 }, { RUI_AXIS_WIDTH, 100 } }, 2, NULL);
+    if (body == RUI_NO_FONT || strong == RUI_NO_FONT || display == RUI_NO_FONT || mono == RUI_NO_FONT) return false;
+    if (cjk != RUI_NO_FONT) {
+        rui_font_set_fallback(ctx, body, cjk); rui_font_set_fallback(ctx, strong, cjk);
+        rui_font_set_fallback(ctx, display, cjk); rui_font_set_fallback(ctx, mono, cjk);
+    }
     rui_theme t = *rui_get_theme(ctx);
-    t.font[RUI_F_BODY] = body; t.font[RUI_F_STRONG] = strong; t.font[RUI_F_MONO] = mono; t.font[RUI_F_DISPLAY] = strong;
+    t.font[RUI_F_BODY] = body; t.font[RUI_F_STRONG] = strong; t.font[RUI_F_MONO] = mono; t.font[RUI_F_DISPLAY] = display;
     rui_set_theme(ctx, &t);
     return true;
 }

@@ -42,7 +42,7 @@ static void pass_fit(rui_ctx *ctx, bool horizontal) {
             content = inner + (horizontal ? n->pad[1] + n->pad[3] : n->pad[0] + n->pad[2]);
             if (!horizontal && (n->flags & RUI_BOX_SCROLL)) n->content_h = content;
         } else if (n->kind == RUI_NODE_TEXT) {
-            if (horizontal) content = rui__measure(ctx, rui__font_index(ctx, n->font_handle, n->font_role), n->font_size, n->text, n->text_len);
+            if (horizontal) content = rui__measure(ctx, rui__font_index(ctx, n->font_handle, n->font_role), n->font_size, n->tracking, n->text, n->text_len);
             else content = n->fit_h; /* set by the wrap step */
         } else if (n->kind == RUI_NODE_SPRITE) {
             content = n->font_size;
@@ -149,7 +149,7 @@ static void pass_wrap(rui_ctx *ctx) {
         size_t at = 0, next = 0;
         float w = RUI_MAX(n->w, n->font_size);
         while (at < n->text_len && lines < 10000) {
-            rui__wrap_line(ctx, f, n->font_size, n->text, n->text_len, at, w, &next);
+            rui__wrap_line(ctx, f, n->font_size, n->tracking, n->text, n->text_len, at, w, &next);
             lines++;
             if (next <= at) break;
             at = next;

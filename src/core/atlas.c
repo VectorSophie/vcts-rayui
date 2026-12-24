@@ -266,8 +266,8 @@ const rui_sprite *rui__icon_sprite(rui_ctx *ctx, int icon, int size_px) { return
 const rui_sprite *rui__shape_sprite(rui_ctx *ctx, int shape, int size_px) { return poly_sprite(ctx, RUI_SPR_SHAPE, shape, size_px); }
 
 /* Called by emit when an emit pass ran out of atlas room: start over with an empty atlas. */
-void rui__atlas_reset(rui_ctx *ctx);
 void rui__atlas_reset(rui_ctx *ctx) {
+    if (!ctx->atlas) return;
     atlas_clear(ctx);
     ctx->atlas_resets++;
     ctx->atlas_full_this_emit = false;
