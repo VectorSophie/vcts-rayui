@@ -147,7 +147,7 @@ static bool row_control(rui_ctx *ctx, const char *label, bool *value, bool is_sw
         if (on) rui_icon(ctx, RUI_ICON_CHECK, ss->icon_size > 0 ? ss->icon_size : sz - 2, ss->accent.fg);
         rui_box_end(ctx);
     }
-    text_in(ctx, lab, RUI_F_BODY, 0, (rui_color){ 0, 0, 0, 0 }, rui_grow(1), RUI_TEXT_ELIDE, RUI_ALIGN_START);
+    text_st(ctx, lab, ss, ss->label.a ? ss->label : ctx->theme.color[RUI_C_TEXT], rui_grow(1), RUI_TEXT_ELIDE, RUI_ALIGN_START);
     if (is_switch) {
         const float th = ss->height > 0 ? ss->height : 18, inset = ss->pad_x, knob = ss->icon_size > 0 ? ss->icon_size : th - 4;
         const float tw = th * 1.6667f;
@@ -161,7 +161,7 @@ static bool row_control(rui_ctx *ctx, const char *label, bool *value, bool is_sw
         rui_spacer(ctx, rui_fixed((tw - 2 * inset - knob) * t), rui_fixed(1));
         rui_box kb;
         memset(&kb, 0, sizeof kb);
-        kb.w = rui_fixed(knob); kb.h = rui_fixed(knob); kb.radius = knob * 0.5f;
+        kb.w = rui_fixed(knob); kb.h = rui_fixed(knob); kb.radius = RUI_MIN(ss->radius, knob * 0.5f); /* square tracks, square knobs */
         kb.bg = mix(off.fg, ss->accent.fg, t);
         rui_box_begin(ctx, 0, &kb);
         rui_box_end(ctx);

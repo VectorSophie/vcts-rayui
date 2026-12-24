@@ -4,7 +4,7 @@ vcts-rayui has three independent parts:
 
 ```
  application ──► rayui.h (core)          renderer-independent, no I/O except font files
-                   │  rui_draw_list: quads + one coverage atlas
+                   │  rui_draw_list: commands over quads and triangles, one coverage atlas
                    ▼
                  rayui_raylib.h          window lifecycle, event-driven loop, GLFW input, GPU drawing
                  rayui_tray.h            native tray icon, menu, notifications (no GL, own thread)
@@ -21,19 +21,23 @@ Each frame is a pure function of application state plus retained widget state:
    was on screen: the rectangles the user actually saw and clicked. The results are per-widget answers (hovered,
    pressed, clicked, focused, scroll deltas, typed text), so `rui_button()` returns its click immediately when called,
    in the same frame.
-2. **Build.** Widget calls append nodes to a flat array in pre-order: boxes, text, sprites. Strings are copied into a
-   per-frame arena, so the application can pass temporary buffers. Interaction state (hover fade, toggle position,
-   scroll, caret) lives in a fixed open-addressing table keyed by widget id.
+2. **Build.** Widget calls append nodes to a flat array in pre-order: boxes, text, sprites, custom-painted boxes and
+   images. Strings are copied into a per-frame arena, so the application can pass temporary buffers. Interaction state
+   (hover fade, toggle position, scroll, caret, column widths) lives in a fixed open-addressing table keyed by widget
+   id. Widgets read their colours and geometry from component styles (below), never from constants.
 3. **Layout** (`rui_end_frame`). Four passes over the array, with no recursion: fit widths bottom-up, distribute widths
    top-down (fixed, percent, fit, grow, with fit children shrinking on overflow, which makes text elide or wrap), wrap
    text, fit heights bottom-up, then distribute heights and position top-down. Floating popups are placed against
    their anchor here, flipping above it when there is no room below.
-4. **Emit.** The tree becomes quads in physical pixels. Rounded rectangles are nine-slices of anti-aliased corner
-   sprites, borders are rings, text is glyph quads, and icons and status shapes are rasterized sprites. Everything is
-   clipped on the CPU, which is exact because every quad is axis-aligned and pixel-snapped. The visible rectangles of
-   interactive nodes become the next frame's hit list, and nodes with a role become the semantic tree.
-5. **Compare.** A 64-bit hash of the quad list, atlas generation, size and background decides `changed`. An unchanged
-   frame is not drawn at all.
+4. **Emit.** The tree becomes draw commands in physical pixels. Rounded rectangles are nine-slices of anti-aliased
+   corner sprites, borders are rings, text is glyph quads, and icons and status shapes are rasterized sprites; all of
+   these are axis-aligned quads, clipped exactly on the CPU. Custom-painted boxes call the application's paint
+   function here, with their final rectangle; paths it draws (lines, polylines, areas, convex shapes) and
+   application textures become triangle commands clipped by scissor, and it may insert a callback into the
+   backend's own drawing. The visible rectangles of interactive nodes become the next frame's hit list, and nodes
+   with a role become the semantic tree.
+5. **Compare.** A 64-bit hash of the quads, vertices and commands, atlas generation, size and background decides
+   `changed`. An unchanged frame is not drawn at all.
 
 `rui_end_frame` can also return `again`:
 - when the layout moved under the pointer (hover now targets something else);
@@ -48,9 +52,28 @@ Clay and Dear ImGui also hit-test against the previous layout. Clay calls it a l
 because the previous layout is what was on screen when the click happened. If a frame moves content under a stationary
 pointer, the end-of-frame check asks for another pass, so the screen settles before the loop sleeps.
 
+## Component styles
+
+Tokens (`rui_theme`) are the palette; a style (`rui_style`) is how one kind of component uses it: state colours
+(normal, hover, active, selected, disabled, plus an accent part), radius, border, padding, fixed height, gap, font,
+size, tracking, icon size, alignment and shadow. `rui_set_theme` derives a full set of styles from the tokens
+(`rui_style_default`), reproducing the defaults exactly. A widget asks for the effective style: the innermost style
+pushed for that kind (`rui_push_style`, 32 deep, reset each frame), else the global one (`rui_set_style`), unless its
+options carry one for that call. The focus ring, scrollbars and popup shadows are styles too.
+
+## Text
+
+Text goes through HarfBuzz: chunks (split at line breaks, and at spaces past 512 bytes), runs of one font and script
+along the fallback chain, shaping, and glyph records in em units cached in a ring of fixed size, keyed by the chunk's
+bytes and font. A chunk is shaped once for every size and DPI. Measurement and line breaking walk the cached
+clusters; glyph outlines come from HarfBuzz with variations applied and are rasterized like every other shape.
+[typography.md](typography.md) has the pipeline, the reasons for the library choice and the measurements.
+
 ## Rendering
 
-Every visible element is a textured quad (`rui_quad`: pixel rectangle, atlas texels, RGBA) sampling one atlas:
+A draw list is a sequence of commands: quads sampling the atlas, triangles sampling the atlas or an application
+texture under a scissor rectangle, and backend callbacks. Most frames are a single quad command. Every built-in
+element is a textured quad (`rui_quad`: pixel rectangle, atlas texels, RGBA) sampling one atlas:
 
 - **The white block**, a 4×4 opaque square at (0,0), used for solid rectangles.
 - **Fill and ring sprites**: a (2r+1)² anti-aliased rounded square per radius, or per radius and border width, drawn
@@ -60,25 +83,30 @@ Every visible element is a textured quad (`rui_quad`: pixel rectangle, atlas tex
 - **Icons and status shapes**: geometry on a 16-unit grid with one stroke weight (1.5 units), round joins and caps,
   rasterized per pixel size by a signed-area accumulation rasterizer (src/core/raster.c). Stroke joints are discs, and
   overlapping polygons of the same winding saturate, so strokes union cleanly.
-- **Glyphs**, rasterized by stb_truetype at the exact pixel size and keyed by font, glyph and size in quarter pixels.
-  Quads land on whole pixels; the atlas is sampled with nearest filtering.
+- **Glyphs**, from HarfBuzz outlines rasterized at the exact pixel size and a quarter-pixel horizontal phase, keyed by
+  font instance, glyph, size and phase. Quads land on whole pixels; the atlas is sampled with nearest filtering.
+- **Application icons** registered from SVG markup (`rui_icon_svg`), stored as flattened paths and rasterized per size.
 
 The atlas holds 8-bit coverage, packed in shelves. It starts at `atlas_min` (512) and doubles up to `atlas_max` (1024).
 Texel coordinates survive the growth, so nothing is invalidated. When it is full at the cap, it is cleared and the
 frame's emit pass runs again, so every quad refers to fresh contents. A frame that needs more than the whole atlas
-misses some glyphs and counts it, but never loops. The raylib backend uploads only the dirty rows. It samples the
+misses some glyphs and counts it, but never loops. The raylib backend uploads only the dirty rows, including those of
+frames that were built but not drawn (hidden or minimized window). It samples the
 single-channel texture through a GL 3.3 swizzle `(1,1,1,R)`, which halves atlas memory without a shader compile. It
 falls back to a luminance-alpha copy on older GL.
 
-The result is one texture, no scissor and no state changes: rlgl draws a typical frame in one call. The sample
-interface emits about 680 quads.
+The result is one texture and no state changes for the built-in elements: rlgl draws a typical frame in one call.
+The sample interface emits about 670 quads. Triangle commands disable raylib's back-face culling while they draw,
+because paths come in either winding.
 
 ## Memory
 
 | Buffer | Default | Notes |
 |---|---|---|
-| nodes | 4096 × 240 B | per-frame tree; overflow drops nodes and counts them |
+| nodes | 4096 × 280 B | per-frame tree; overflow drops nodes and counts them |
 | quads | 16384 × 28 B | overflow drops quads and counts them |
+| vertices, commands | 8192 × 20 B, 512 × 72 B | custom paths and textures; overflow drops and counts |
+| shaped text | 16384 × 24 B, 4096-slot index | allocated with the first font; a ring, oldest runs retired |
 | hit list, semantics | 2 × 4096 × (28 + 32) B | double-buffered: the previous frame stays queryable |
 | frame arenas | 2 × 128 KiB | strings; double-buffered so last frame's labels stay valid |
 | widget state | 2 × 2048 × 72 B | open addressing; at 75 % full, entries unseen for two frames are dropped |
@@ -86,8 +114,9 @@ interface emits about 680 quads.
 | atlas | 512² to 1024² × 1 B | the only buffer that grows, bounded by `atlas_max` |
 | raster scratch | 256 KiB + 256 KiB | glyph bitmaps and polygon accumulation |
 
-Everything above is allocated in `rui_create()` from `rui_config`, through an optional allocator. The defaults reserve
-3.3 MiB. After warm-up, a frame performs no allocation; a counting-allocator test enforces this over 200 frames with
+Everything above is allocated in `rui_create()` from `rui_config` (shaped text and the SVG icon store on first use),
+through an optional allocator. The defaults reserve 4.4 MiB with fonts loaded. HarfBuzz's own heap (faces, fonts,
+shaping plans; about 0.2-0.3 MiB) goes through counting hooks and is reported as `text_heap_bytes`. After warm-up, a frame performs no allocation; a counting-allocator test enforces this over 200 frames with
 pointer and wheel input. Font files are memory-mapped read-only, not copied: a 20 MB CJK collection only costs the
 pages holding glyphs that are drawn.
 
@@ -113,8 +142,10 @@ Platform input is pushed as ordered events (`rui_input_*`) into a 512-entry queu
   Enter and Space activate the focused widget. Escape closes the top popup. Lists handle arrows, Page keys, Home and
   End. The focus ring is drawn only when focus came from the keyboard.
 - **Text.** Committed codepoints, including IME commits, are queued as events; up to 128 per frame reach text fields,
-  compared with raylib's 16. The caret rectangle is exposed for placing a native IME window. The caret does not blink:
-  a blinking caret would need two timer wakeups a second for as long as a field has focus.
+  compared with raylib's 16. An IME composition (`rui_input_preedit`) is drawn inside the focused field, underlined;
+  if focus moves mid-composition the field commits it, as browsers do. The caret rectangle is exposed for placing the
+  IME's candidate window. The caret does not blink: a blinking caret would need two timer wakeups a second for as long
+  as a field has focus.
 
 ## Window loop (raylib backend)
 
@@ -177,13 +208,16 @@ are queued; an optional `wake` callback runs after each one. Pass `rui_window_wa
 
 A `rui_ctx` belongs to one thread. `rui_window_wake()` is the only function meant to be called from other threads.
 Tray functions are thread-safe. The window API is a singleton, because raylib supports one window per process.
+HarfBuzz is built with its own mutexes, so separate contexts on separate threads are safe. The Rust wrapper encodes
+this: `Ui` is neither `Send` nor `Sync`, `wake()` is a free function, and `Tray` is `Send`.
 
-## What the library deliberately does not do (yet)
+## Limits
 
-- **Complex text shaping** (Arabic, Indic, ligatures). There is no HarfBuzz, and glyphs map one to one from
-  codepoints. Latin, Cyrillic, Greek, precomposed Hangul and CJK render correctly.
-- **Accessibility.** There is no UI Automation or AT-SPI bridge. The semantic tree (role, label, state, rectangle per
-  node) is the integration point. Keyboard operation, visible focus and contrast-checked tokens exist now.
-- **IME preedit inside the widget.** GLFW cannot deliver composition text. On Windows the native composition window
-  is placed at the caret.
+- **Bidirectional text** is not laid out (right-to-left runs are drawn in logical order).
+- **Accessibility.** There is no UI Automation or AT-SPI bridge yet. The semantic tree (role, label, state, rectangle
+  per node) is the integration point; the plan is in [typography.md](typography.md#known-limitations).
+- **Inline IME composition** exists on Windows only; X11 keeps the input method's own window, and macOS and Wayland
+  have none (GLFW limitations).
 - **Multiple windows.** A raylib limitation. Use popups within the window, or a second process.
+- **Variable-height virtualization.** Virtualized lists and tables need a fixed row height; pages with many
+  variable-height rows paginate (as the A3V desktop session page does).

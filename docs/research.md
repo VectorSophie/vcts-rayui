@@ -1,6 +1,8 @@
-# Research: references and alternatives
+# Research records
 
-This is the comparison behind the decisions in [architecture.md](architecture.md). The internal references are the
+Historical records, kept separate from the product documentation: the comparison behind the decisions in
+[architecture.md](architecture.md) (Phase I), how the default theme was derived, and the Phase II text-stack
+evaluation (summarised in [typography.md](typography.md#choice-of-libraries)). The internal references are the
 owner's own repositories. The external ones were read from source, shallow clones taken on 2026-12-23. Numbers marked
 "measured" were compiled and run on the development machine; everything else comes from reading the code.
 
@@ -71,3 +73,214 @@ every event, and drawing, the expensive part, happens only when the output chang
   Windows.
 - Follow the IME contract from ImGui: the core reports the caret rectangle and the platform places the native IME.
   GLFW has no preedit, so composition text is drawn by the OS.
+
+## How the default theme was chosen (Phase I)
+
+The owner supplied two reference screenshots. "Encom" is an issue tracker: neutral graphite sidebar, grouped list,
+status rings, priority bars, mono issue ids. "Stefan" is a password-manager vault: lighter sidebar, blue selection,
+lavender field labels, grouped field panel. The A3V dashboard tokens (`crates/dashboard/src/app.css`) were the third
+input. The theme encodes what the three share. Everything else stays a token, so the look can move without touching
+widget code.
+
+### What was taken from the references
+
+- **Neutral graphite surfaces, close in value.** The background is `#1B1C1E`, panels `#202124`, group headers and
+  inputs `#25262A`, controls `#2A2B2F`. Separation comes from one-pixel hairlines (`#2C2D31`), not shadows or
+  gradients.
+- **Three text levels.** Primary `#E4E5E7`, secondary `#9A9CA3`, faint `#6C6E76` for ids, timestamps and section
+  captions. Both references lean on this hierarchy rather than on size.
+- **One accent.** `#3D7EFF` in dark, A3V blue `#005FFC` in light. It is used for the primary action, selection, focus
+  and the "on" state, and nothing else.
+- **Severity carried by shape and colour.** Ring for informational or idle, diamond for warning, triangle for high,
+  square for critical, filled dot for healthy. The rule comes from the A3V dashboard; the Encom status rings showed the
+  scale it works at (9-10 px).
+- **Restrained geometry.** A 5 px radius on controls and 8 px on panels and popups (Stefan's grouped field panel), with
+  no pill shapes except switches. One stroke weight for icons. Shadows only on floating panels.
+- **Compact density.** A 13 px body, 32 px rows and 28 px controls by default. A density setting in the gallery offers
+  28 or 38 px rows.
+- **Monospace for machine text.** Ids, paths and counts use the mono role (Martian Mono in the examples), as A3V does
+  for rule ids and the Encom screenshot for issue keys.
+
+### What was deliberately not decided
+
+- **The final accent hue and the light theme's surfaces.** The light preset follows the A3V dashboard's light tokens
+  because it was the only light reference.
+- **Brand fonts.** The library has four font roles (body, strong, mono, display) and ships no font. The examples
+  download Mona Sans and Martian Mono (A3V's brand families, OFL, unmodified static TTFs, so the "Mona Sans" reserved
+  name is respected) and Pretendard for Hangul. Inter (the Encom look) would also work; its static TTFs are only
+  distributed in a 33 MB archive, which is why the examples do not fetch it.
+- **Iconography beyond the 20 working icons** needed by the gallery and popup. The geometry lives in
+  `src/core/icons.c` on a 16-unit grid, so a larger set, or a different stroke weight, is a data change.
+- **Motion character.** Linear 110 ms fades for hover and press, a slide for switches, eased wheel scrolling.
+  `motion_ms = 0` disables all of it.
+
+### Avoided
+
+- **Card grids and large radii.** Panels are flat surfaces with hairlines, not floating cards.
+- **Decorative gradients and glow.** The old A3V app's palette (cyan secondary, glow shadows) is what the A3V redesign
+  spec called "templated AI-startup dark mode".
+- **Hand cursors and hover lifts on buttons.** Desktop convention: the arrow pointer, with an I-beam over text fields.
+- **A blinking caret.** It costs two timer wakeups a second while a field has focus.
+
+### Tokens
+
+| Token | Dark | Light | Used for |
+|---|---|---|---|
+| `RUI_C_BG` | `#1B1C1E` | `#FAFAF9` | window |
+| `RUI_C_SURFACE` | `#202124` | `#F3F3F2` | sidebars, panels, popups |
+| `RUI_C_SURFACE_ALT` | `#25262A` | `#EDEDEB` | inputs, segmented track, progress track |
+| `RUI_C_RAISED` | `#2A2B2F` | `#FFFFFF` | buttons |
+| `RUI_C_HOVER` / `PRESSED` | white 14 / 24 alpha | black 10 / 20 alpha | overlays |
+| `RUI_C_SELECTED` | `#2C3A55` | `#DCE7FF` | selected rows |
+| `RUI_C_BORDER` / `BORDER_STRONG` | `#2C2D31` / `#3A3B40` | `#E5E4E2` / `#D3D2CF` | hairlines / control outlines |
+| `RUI_C_TEXT` / `MUTED` / `FAINT` | `#E4E5E7` / `#9A9CA3` / `#6C6E76` | `#1C1B19` / `#5F5D58` / `#8E8C86` | text levels |
+| `RUI_C_ACCENT` | `#3D7EFF` | `#005FFC` | primary, selection, on |
+| `RUI_C_OK` / `INFO` / `WARN` / `HIGH` / `CRIT` | `#4CB782` / `#6E9BFF` / `#E5B53D` / `#F08A4B` / `#EF5A5A` | `#15803D` / `#2563EB` / `#B7791F` / `#D9480F` / `#C0262D` | status |
+
+Screenshots (current fonts), rendered by the raylib backend on Xvfb: [status popup](images/status-popup.png),
+[buttons](images/gallery-buttons-dark.png),
+[status](images/gallery-status-dark.png), [list, light theme](images/gallery-lists-light.png).
+
+## Text stack evaluation (Phase II)
+
+Measured on x86-64 Linux with GCC 13 at `-Os` (and MinGW where noted), against the A3V dashboard's fonts:
+
+- **stb_truetype 1.26** (the Phase I engine): no variation support (no fvar/gvar code), so the A3V variable fonts drew
+  at their default ExtraLight instance (ink for "Activity" at 14 px: 62.0 px² against 131.6 at weight 400). GPOS
+  kerning only through direct lookup type 2; Mona Sans keeps its kerning in extension lookups (type 9), so it got
+  none (HarfBuzz: -626 units over the test string at weight 400). 38.6 KB of code, 1.1-1.9 µs per 14 px glyph.
+- **FreeType 2.15**, single-file build with a custom module list: 122 KB (TrueType, unhinted) to 257 KB (with CFF,
+  hinted). Applies variations; has no GPOS kerning (only the legacy `kern` table), so a shaper is still needed.
+  Hinting, its unique contribution, is not wanted: browsers render this text unhinted.
+- **kb_text_shape 2.34a** (zlib): shapes, including variation deltas, but produces no outlines, and its header
+  disclaims safety on untrusted fonts. About 503 KB of object code.
+- **HarfBuzz 15.2.0**, lean configuration (`HB_MINI` plus removals; variations, drawing, CFF and all OpenType shapers
+  kept): 713 KB object, 600 KB linked in a test program on Linux, 705 KB as a static MinGW executable. A 42-character
+  Latin run shapes in 6.0-6.6 µs; 12,000 shapes over four weight instances allocate 111 times in the first round and
+  0 in the next two. Chosen.
+- **The fonts.** The dashboard's WOFF2 files are Fontsource 5.3.0 Latin subsets of version 2.000 of Mona Sans and
+  Hubot Sans; the static Mona Sans TTFs from the v2.0.27 release are version 2.027, with 93 of 95 ASCII advances
+  different. The upstream variable TTFs at github/mona-sans 0d07d5a5 and google/fonts ba5b6e57 match the dashboard's
+  outlines and advances exactly for every Latin glyph.
+- **Accessibility.** AccessKit's C bindings (0.24.0, MIT or Apache-2.0): a 362 KB Windows DLL with a subclassing
+  adapter for an existing HWND; the Linux AT-SPI adapter is about 2 MB stripped. Not integrated yet.
+
+## Phase I optimisation log
+
+Each change was kept or rejected on a measurement.
+
+1. **Skip unchanged frames** (design, from vcts-ttylib). Hash the quad list and present only when it changes. During
+   pointer moves that do not change what is drawn, a frame costs about 0.04 ms instead of a full draw (1.4 ms on
+   llvmpipe).
+2. **One atlas, CPU clipping, no scissor.** raylib flushes its batch on every scissor change and splits it on every
+   texture change. A typical frame here is one draw call.
+3. **Virtualized lists.** Cost is proportional to visible rows: a million rows costs 0.036 ms per frame.
+4. **Memory-mapped fonts.** The 1.5 MB Pretendard and a 20 MB Noto CJK collection cost only the pages that are read,
+   not their file size.
+5. **Heap trim after closing the window** (glibc). The GL driver frees tens of megabytes on teardown that glibc keeps.
+   After 30 open/close cycles RSS was 115 MB with 13 MB of growth; with `malloc_trim(0)` it was 71-75 MB with 0.6 MB
+   of growth. valgrind attributes only 448 bytes (definitely lost over 4 cycles) to unsymbolized Mesa code, and
+   nothing to vcts-rayui.
+6. **Single-channel atlas.** It halves atlas memory on CPU and GPU (512 KiB → 256 KiB each at the default size), and
+   the default cap moved from 2048 to 1024, so the worst case went from 16 MiB to 2 MiB. The first implementation
+   used a custom fragment shader. That added 34 ms to the first frame (shader compile on llvmpipe), so it was
+   replaced with a GL 3.3 texture swizzle. First frame back at 10-11 ms.
+7. **Frame pacing to the monitor refresh rate.** A worker posting 200 wakeups a second had caused 200 redraws a
+   second. Soak CPU fell from about 38 to 14.5 ticks/s, a 2.6× reduction, with memory unchanged. Added latency is at
+   most one frame.
+8. **Input eviction by priority and trickling.** This is a correctness fix found by a stress test: a flood of
+   10,000 events between two frames lost every click. Clicks and keys are now kept, events carry their pointer
+   position, and one click is handled per frame.
+
+### Considered and rejected (Phase I)
+
+- **Partial redraw (damage rectangles with a persistent FBO).** On llvmpipe the empty frame (clear + present) costs
+  0.65 ms of the full frame's 1.36 ms, so at most about 0.7 ms per frame could be saved, and only on software GL. The
+  FBO blit would cost roughly what the clear costs. On a GPU the full redraw of about 700 quads is already a fraction
+  of a millisecond. Not worth the complexity in Phase I.
+- **A custom shader for the atlas.** See item 6: the swizzle gives the same memory saving without the startup cost.
+- **A text-measurement cache (as in Clay).** Measurement is a hash lookup per codepoint, and 40 wrapped paragraphs
+  take 0.15 ms per frame with every paragraph measured three times. Not a bottleneck yet.
+- **Smaller node records.** At 240 bytes a node is larger than it needs to be (the text-field fields could move to a
+  side table), but 4096 nodes are under 1 MiB and the sample interface uses 130. Saving about 0.4 MiB was not worth
+  the added indirection.
+
+## A3V integration plan (Phase I, superseded)
+
+Outcome (Phase V): A3V's dashboard was ported instead, as `crates/desktop` in the A3V repository (`a3v-desktop`, on
+the safe Rust wrapper), rendering the same data model as the web dashboard; the fonts are the upstream variable TTFs
+through HarfBuzz rather than static instances. The plan as written in Phase I follows.
+
+A3V's desktop app (`A3V-app`) is Tauri 2 with React 18:
+- a 1080×700 decorated window with Dashboard, Scan, Vaccine and Bench pages;
+- a tray with "Show A3V" and "Quit";
+- the a3v crates linked in process.
+
+It was last changed in May 2026 and lags a3v 2.5.0-rc.1. Reading it turned up these defects:
+- `run_bench` is not registered as a command;
+- `vaccine_stop` leaves the guard running;
+- severities are compared case-sensitively;
+- Inter is fetched from Google Fonts with no CSP.
+
+No resource measurements of it exist. A WebView2 app normally runs several processes; measure its private memory and
+idle CPU on Windows before quoting a comparison.
+
+vcts-rayui contains no A3V logic. `examples/status_popup.c` shows the shape of an A3V front end using mock data: the
+`VaccineEvent` kinds, three event severities and the score labels.
+
+### Recommended structure
+
+```
+a3v (Rust)                         vcts-rayui (C, via bindings/rust)
+├── a3v tray   resident, no GL ──► rayui_tray: icon, menu, notifications on critical events
+│     │ spawns on click
+│     ▼
+├── a3v ui     child process  ──► rayui core + raylib backend: flyout or full window
+│     data: in-process crates (as A3V-app does today) or the dashboard's loopback SSE /api/events
+└── existing CLI, guard, dashboard unchanged
+```
+
+- **Tray process without GL.** This is limbus-cursors-switcher's model. The resident footprint stays small, and closing
+  the UI returns all graphics memory, because the UI process exits. In-process open/close also works (see
+  [architecture.md](architecture.md), "Process model"), but the GL driver stays loaded.
+- **Data.** The UI can link `a3v-vaccine` and `a3v-core` directly, as the Tauri app does, or consume
+  `GET /api/events` (SSE, event name `vaccine`, JSON `VaccineEvent`) from the dashboard. The SSE route keeps the UI
+  binary free of the security crates.
+- **Notifications.** `rui_tray_notify` on `critical` events. The Tauri app registers its notification plugin but never
+  calls it.
+
+### Phases
+
+1. **Status flyout and tray.** Replaces the tray plus the Vaccine page's live feed. Everything it needs exists now:
+   - tray with menu and icon recovery;
+   - flyout placed at the tray icon rectangle;
+   - virtualized event list, severity shapes, segmented filter, toggle, progress, buttons, menus;
+   - event-driven idle, and frame pacing for bursty events.
+
+   It still needs a Rust wrapper for the widgets the flyout uses (the `-sys` crate covers the C API), and a
+   real-Windows check of the tray (platforms.md checklist).
+2. **Main window: Dashboard and Vaccine.** Stat panels, recent events and the workspace picker. This phase needs:
+   - a native folder dialog (Win32 `IFileOpenDialog`; portal or zenity on Linux), not yet in the library;
+   - tooltips.
+3. **Scan and Bench.** Per-agent scores and per-category ASR. This phase needs:
+   - a table with columns and sorting, built on the virtual list;
+   - a simple bar chart, which can be drawn with boxes.
+
+   Add these only when this phase starts: each new widget should come from an actual screen.
+4. **Retire the Tauri app.** Do this once phases 1 to 3 match its features and the Windows verification list in
+   [platforms.md](platforms.md) has passed on a real desktop.
+
+### Fonts
+
+The A3V brand uses Hubot Sans (display), Mona Sans (text), Martian Mono (ids) and Chakra Petch (score numerals), all
+OFL. The repository ships WOFF2 variable fonts, which stb_truetype cannot read. Use the upstream static TTF
+instances, unmodified. That respects the "Mona"/"Hubot" reserved font names, which a converted or subset copy would
+have to drop. The examples already download Mona Sans and Martian Mono this way, pinned by tag and SHA-256.
+
+### Rust
+
+`bindings/rust` contains the `vcts-rayui-sys` crate: `extern "C"` declarations for the core, window and tray APIs. Its
+`build.rs` builds the C library with CMake, which fetches raylib 5.5. The crate includes a headless test that creates a
+context, builds a frame with a button and checks the stats. A safe wrapper should follow the API's own model: borrow a
+`&mut Ui` inside a build closure, reuse one buffer for NUL-terminating labels so frames stay allocation-free, and
+expose `rui_frame_result` as is.

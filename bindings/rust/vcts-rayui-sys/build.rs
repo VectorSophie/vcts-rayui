@@ -17,7 +17,10 @@ fn main() {
         .define("RAYUI_FETCH_FONTS", "OFF")
         .profile("Release");
     // offline builds: point the pinned dependencies at local checkouts of the same tags
-    for (var, def) in [("RAYUI_HARFBUZZ_DIR", "FETCHCONTENT_SOURCE_DIR_HARFBUZZ"), ("RAYUI_RAYLIB_DIR", "FETCHCONTENT_SOURCE_DIR_RAYLIB")] {
+    for (var, def) in [
+        ("RAYUI_HARFBUZZ_DIR", "FETCHCONTENT_SOURCE_DIR_HARFBUZZ"),
+        ("RAYUI_RAYLIB_DIR", "FETCHCONTENT_SOURCE_DIR_RAYLIB"),
+    ] {
         println!("cargo:rerun-if-env-changed={var}");
         if let Some(dir) = env::var_os(var) {
             cfg.define(def, dir);

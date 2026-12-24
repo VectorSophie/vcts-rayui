@@ -34,9 +34,19 @@ pub const fn rgb(hex: u32) -> Color {
 }
 /// Colour from `0xRRGGBB` and alpha.
 pub const fn rgba(hex: u32, a: u8) -> Color {
-    Color { r: (hex >> 16) as u8, g: (hex >> 8) as u8, b: hex as u8, a }
+    Color {
+        r: (hex >> 16) as u8,
+        g: (hex >> 8) as u8,
+        b: hex as u8,
+        a,
+    }
 }
-pub const TRANSPARENT: Color = Color { r: 0, g: 0, b: 0, a: 0 };
+pub const TRANSPARENT: Color = Color {
+    r: 0,
+    g: 0,
+    b: 0,
+    a: 0,
+};
 
 pub const fn fit() -> Size {
     sys::rui_fit()
@@ -317,8 +327,10 @@ type PaintFn = Box<dyn FnMut(&mut Painter<'_>, Rect)>;
 pub struct Ui {
     ctx: NonNull<sys::rui_ctx>,
     arena: Arena,
-    paints: Vec<Box<PaintFn>>,           /* boxed twice: the inner address is what C holds */
-    keep: Vec<Box<dyn core::any::Any>>,  /* per-frame data C reads after the call (table columns) */
+    #[allow(clippy::vec_box)]
+    // boxed twice on purpose: C holds the inner address, which must not move
+    paints: Vec<Box<PaintFn>>,
+    keep: Vec<Box<dyn core::any::Any>>, /* per-frame data C reads after the call (table columns) */
     window: bool,
     _not_send: PhantomData<*mut ()>,
 }
@@ -371,7 +383,14 @@ impl Ui {
             cfg.shape_glyphs = c.shape_glyphs;
         }
         let ctx = NonNull::new(unsafe { sys::rui_create(&cfg) }).ok_or(Error::OutOfMemory)?;
-        Ok(Ui { ctx, arena: Arena::default(), paints: Vec::new(), keep: Vec::new(), window: false, _not_send: PhantomData })
+        Ok(Ui {
+            ctx,
+            arena: Arena::default(),
+            paints: Vec::new(),
+            keep: Vec::new(),
+            window: false,
+            _not_send: PhantomData,
+        })
     }
 
     fn raw(&self) -> *mut sys::rui_ctx {
@@ -388,12 +407,28 @@ impl Ui {
     }
     /// A font from bytes owned by the program for its whole run (e.g. `include_bytes!`).
     pub fn font_static(&mut self, data: &'static [u8]) -> Option<Font> {
-        let f = unsafe { sys::rui_font_add_memory(self.raw(), data.as_ptr() as *const c_void, data.len(), 0, false) };
+        let f = unsafe {
+            sys::rui_font_add_memory(
+                self.raw(),
+                data.as_ptr() as *const c_void,
+                data.len(),
+                0,
+                false,
+            )
+        };
         (f != 0).then_some(Font(f))
     }
     /// A font from bytes the context copies.
     pub fn font_bytes(&mut self, data: &[u8]) -> Option<Font> {
-        let f = unsafe { sys::rui_font_add_memory(self.raw(), data.as_ptr() as *const c_void, data.len(), 0, true) };
+        let f = unsafe {
+            sys::rui_font_add_memory(
+                self.raw(),
+                data.as_ptr() as *const c_void,
+                data.len(),
+                0,
+                true,
+            )
+        };
         (f != 0).then_some(Font(f))
     }
     /// An installed CJK-capable system font, if any.
@@ -402,8 +437,16 @@ impl Ui {
         (f != 0).then_some(Font(f))
     }
     /// Another instance of `base`: variable-font axes (`(axis::WEIGHT, 600.0)`) and OpenType features ("tnum").
-    pub fn font_variant(&mut self, base: Font, axes: &[(u32, f32)], features: Option<&str>) -> Option<Font> {
-        let ax: Vec<sys::rui_font_axis> = axes.iter().map(|&(tag, value)| sys::rui_font_axis { tag, value }).collect();
+    pub fn font_variant(
+        &mut self,
+        base: Font,
+        axes: &[(u32, f32)],
+        features: Option<&str>,
+    ) -> Option<Font> {
+        let ax: Vec<sys::rui_font_axis> = axes
+            .iter()
+            .map(|&(tag, value)| sys::rui_font_axis { tag, value })
+            .collect();
         let feat = features.and_then(|s| CString::new(s).ok());
         let f = unsafe {
             sys::rui_font_variant(
@@ -424,7 +467,9 @@ impl Ui {
     }
     /// Replaces the face behind `font` and its variants; handles stay valid.
     pub fn font_replace_file(&mut self, font: Font, path: impl AsRef<std::path::Path>) -> bool {
-        let Ok(c) = CString::new(path.as_ref().to_string_lossy().as_bytes()) else { return false };
+        let Ok(c) = CString::new(path.as_ref().to_string_lossy().as_bytes()) else {
+            return false;
+        };
         unsafe { sys::rui_font_replace_file(self.raw(), font.0, c.as_ptr(), 0) }
     }
 
@@ -500,13 +545,19 @@ impl Ui {
     /// Waits for the next event or timer, builds and draws one frame if needed. False when the window closed.
     pub fn step(&mut self, build: impl FnMut(&mut Frame<'_>)) -> bool {
         let mut b = build;
-        self.drive(&mut b, |ctx, f, u| unsafe { sys::rui_window_step(ctx, f, u) })
+        self.drive(&mut b, |ctx, f, u| unsafe {
+            sys::rui_window_step(ctx, f, u)
+        })
     }
     /// Builds and draws one frame immediately and writes the back buffer to a PNG.
     pub fn screenshot(&mut self, path: &str, build: impl FnMut(&mut Frame<'_>)) -> bool {
-        let Ok(p) = CString::new(path) else { return false };
+        let Ok(p) = CString::new(path) else {
+            return false;
+        };
         let mut b = build;
-        self.drive(&mut b, |ctx, f, u| unsafe { sys::rui_window_screenshot(ctx, f, u, p.as_ptr()) })
+        self.drive(&mut b, |ctx, f, u| unsafe {
+            sys::rui_window_screenshot(ctx, f, u, p.as_ptr())
+        })
     }
 
     fn drive(
@@ -538,7 +589,11 @@ impl Ui {
             }
         }
         let ctx = self.raw();
-        let mut t = Tramp { ui: self as *mut Ui, build, panic: None };
+        let mut t = Tramp {
+            ui: self as *mut Ui,
+            build,
+            panic: None,
+        };
         let ok = call(ctx, Some(tramp), &mut t as *mut Tramp<'_> as *mut c_void);
         if let Some(p) = t.panic.take() {
             resume_unwind(p);
@@ -547,7 +602,14 @@ impl Ui {
     }
 
     /// Builds one frame without a window (tests, offscreen rendering). Returns whether it differs from the last.
-    pub fn frame(&mut self, width: f32, height: f32, scale: f32, time: f64, build: impl FnOnce(&mut Frame<'_>)) -> bool {
+    pub fn frame(
+        &mut self,
+        width: f32,
+        height: f32,
+        scale: f32,
+        time: f64,
+        build: impl FnOnce(&mut Frame<'_>),
+    ) -> bool {
         self.arena.reset();
         self.paints.clear();
         self.keep.clear();
@@ -577,7 +639,9 @@ impl Ui {
                 let label = if i.label.is_null() {
                     String::new()
                 } else {
-                    unsafe { std::ffi::CStr::from_ptr(i.label) }.to_string_lossy().into_owned()
+                    unsafe { std::ffi::CStr::from_ptr(i.label) }
+                        .to_string_lossy()
+                        .into_owned()
                 };
                 (label, i.rect)
             })
@@ -640,7 +704,12 @@ impl Default for WindowDesc {
             min_width: 0,
             min_height: 0,
             flags: window_flags::RESIZABLE,
-            anchor: Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
+            anchor: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 0.0,
+                h: 0.0,
+            },
         }
     }
 }
@@ -855,10 +924,16 @@ pub struct TextBuf {
 impl TextBuf {
     /// Room for `cap - 1` bytes of UTF-8.
     pub fn new(cap: usize) -> TextBuf {
-        TextBuf { buf: vec![0; cap.max(2)] }
+        TextBuf {
+            buf: vec![0; cap.max(2)],
+        }
     }
     pub fn as_str(&self) -> &str {
-        let n = self.buf.iter().position(|&b| b == 0).unwrap_or(self.buf.len());
+        let n = self
+            .buf
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(self.buf.len());
         // the C side keeps whole UTF-8 sequences; be safe anyway
         match core::str::from_utf8(&self.buf[..n]) {
             Ok(s) => s,
@@ -891,7 +966,15 @@ pub struct Column<'a> {
 }
 impl<'a> Column<'a> {
     pub fn new(title: &'a str, w: Size) -> Self {
-        Column { title, w, align: Align::Start, sortable: false, resizable: false, min_w: 0.0, tooltip: None }
+        Column {
+            title,
+            w,
+            align: Align::Start,
+            sortable: false,
+            resizable: false,
+            min_w: 0.0,
+            tooltip: None,
+        }
     }
     pub fn right(mut self) -> Self {
         self.align = Align::End;
@@ -921,7 +1004,11 @@ pub struct TableState {
 }
 impl TableState {
     pub fn new() -> Self {
-        TableState { selected: -1, sort_col: -1, sort_desc: false }
+        TableState {
+            selected: -1,
+            sort_col: -1,
+            sort_desc: false,
+        }
     }
 }
 
@@ -994,7 +1081,13 @@ impl<'u> Frame<'u> {
     pub fn spacer(&mut self, w: Size, h: Size) {
         unsafe { sys::rui_spacer(self.c(), w, h) }
     }
-    pub fn scroll<R>(&mut self, id: &str, w: Size, h: Size, f: impl FnOnce(&mut Frame<'_>) -> R) -> R {
+    pub fn scroll<R>(
+        &mut self,
+        id: &str,
+        w: Size,
+        h: Size,
+        f: impl FnOnce(&mut Frame<'_>) -> R,
+    ) -> R {
         let p = self.s(id);
         unsafe { sys::rui_scroll_begin(self.c(), p, w, h) };
         let r = f(self);
@@ -1002,7 +1095,12 @@ impl<'u> Frame<'u> {
         r
     }
     /// Scoped component styles for everything built inside `f`.
-    pub fn with_style<R>(&mut self, id: StyleId, s: &Style, f: impl FnOnce(&mut Frame<'_>) -> R) -> R {
+    pub fn with_style<R>(
+        &mut self,
+        id: StyleId,
+        s: &Style,
+        f: impl FnOnce(&mut Frame<'_>) -> R,
+    ) -> R {
         unsafe { sys::rui_push_style(self.c(), id as sys::rui_style_id, s) };
         let r = f(self);
         unsafe { sys::rui_pop_style(self.c()) };
@@ -1010,7 +1108,12 @@ impl<'u> Frame<'u> {
     }
     /// Last frame's rectangle of a widget or named box.
     pub fn rect(&self, id: Id) -> Option<Rect> {
-        let mut r = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+        let mut r = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        };
         unsafe { sys::rui_get_rect(self.c(), id.0, &mut r) }.then_some(r)
     }
     /// Pointer and keyboard interaction of a box built with [`Boxed::hit`].
@@ -1108,11 +1211,18 @@ impl<'u> Frame<'u> {
         let i = self.s(id);
         let arr = self.ui.arena.ptrs(labels);
         let mut sel = *selected as c_int;
-        let changed = unsafe { sys::rui_segmented(self.c(), i, arr, labels.len() as c_int, &mut sel) };
+        let changed =
+            unsafe { sys::rui_segmented(self.c(), i, arr, labels.len() as c_int, &mut sel) };
         *selected = sel.max(0) as usize;
         changed
     }
-    pub fn text_input(&mut self, id: &str, buf: &mut TextBuf, placeholder: &str, w: Option<Size>) -> bool {
+    pub fn text_input(
+        &mut self,
+        id: &str,
+        buf: &mut TextBuf,
+        placeholder: &str,
+        w: Option<Size>,
+    ) -> bool {
         let (i, ph) = (self.s(id), self.s(placeholder));
         let opts = sys::rui_input_opts {
             placeholder: ph,
@@ -1150,6 +1260,7 @@ impl<'u> Frame<'u> {
 
     /// A table. `rows` is called with the range of rows to build (all of them when `row_height` is 0, only the
     /// visible ones otherwise) and builds each with [`Table::row`].
+    #[allow(clippy::too_many_arguments)]
     pub fn table(
         &mut self,
         id: &str,
@@ -1169,7 +1280,9 @@ impl<'u> Frame<'u> {
                 sortable: c.sortable,
                 resizable: c.resizable,
                 min_w: c.min_w,
-                tooltip: c.tooltip.map_or(core::ptr::null(), |t| self.ui.arena.str(t)),
+                tooltip: c
+                    .tooltip
+                    .map_or(core::ptr::null(), |t| self.ui.arena.str(t)),
             })
             .collect();
         // C reads the columns for every row: keep them until the frame is drawn
@@ -1199,10 +1312,18 @@ impl<'u> Frame<'u> {
     }
 
     /// Reserves a box painted by `paint` after layout (charts, custom shapes).
-    pub fn custom(&mut self, w: Size, h: Size, paint: impl FnMut(&mut Painter<'_>, Rect) + 'static) {
+    pub fn custom(
+        &mut self,
+        w: Size,
+        h: Size,
+        paint: impl FnMut(&mut Painter<'_>, Rect) + 'static,
+    ) {
         unsafe extern "C" fn tramp(ctx: *mut sys::rui_ctx, r: sys::rui_rect, user: *mut c_void) {
             let f = &mut *(user as *mut PaintFn);
-            let mut p = Painter { ctx, _l: PhantomData };
+            let mut p = Painter {
+                ctx,
+                _l: PhantomData,
+            };
             let _ = catch_unwind(AssertUnwindSafe(|| f(&mut p, r)));
         }
         let b: Box<PaintFn> = Box::new(Box::new(paint));
@@ -1285,7 +1406,10 @@ pub struct TrayItem {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayEvent {
     /// Primary click; the icon rectangle in screen pixels when known.
-    Activate { x: i32, y: i32 },
+    Activate {
+        x: i32,
+        y: i32,
+    },
     Secondary,
     Menu(i32),
     HostLost,
@@ -1302,7 +1426,14 @@ unsafe impl Send for Tray {}
 
 impl Tray {
     /// `icon`: RGBA pixels, `w`x`h`. `None` where there is no tray (no backend or no session).
-    pub fn new(app_id: &str, tooltip: &str, icon: &[u8], w: i32, h: i32, items: &[TrayItem]) -> Option<Tray> {
+    pub fn new(
+        app_id: &str,
+        tooltip: &str,
+        icon: &[u8],
+        w: i32,
+        h: i32,
+        items: &[TrayItem],
+    ) -> Option<Tray> {
         unsafe extern "C" fn wake_cb(_u: *mut c_void) {
             sys::rui_window_wake();
         }
@@ -1334,7 +1465,12 @@ impl Tray {
                 return None;
             }
             match e.type_ {
-                sys::RUI_TRAY_ACTIVATE => return Some(TrayEvent::Activate { x: e.icon_x, y: e.icon_y }),
+                sys::RUI_TRAY_ACTIVATE => {
+                    return Some(TrayEvent::Activate {
+                        x: e.icon_x,
+                        y: e.icon_y,
+                    })
+                }
                 sys::RUI_TRAY_SECONDARY => return Some(TrayEvent::Secondary),
                 sys::RUI_TRAY_MENU => return Some(TrayEvent::Menu(e.item_id)),
                 sys::RUI_TRAY_HOST_LOST => return Some(TrayEvent::HostLost),
@@ -1344,17 +1480,22 @@ impl Tray {
         }
     }
     pub fn set_tooltip(&mut self, s: &str) -> bool {
-        CString::new(s).map_or(false, |c| unsafe { sys::rui_tray_set_tooltip(self.t.as_ptr(), c.as_ptr()) })
+        CString::new(s)
+            .is_ok_and(|c| unsafe { sys::rui_tray_set_tooltip(self.t.as_ptr(), c.as_ptr()) })
     }
     pub fn set_menu(&mut self, items: &[TrayItem]) -> bool {
         let (labels, citems) = tray_items(items);
-        let ok = unsafe { sys::rui_tray_set_menu(self.t.as_ptr(), citems.as_ptr(), citems.len() as c_int) };
+        let ok = unsafe {
+            sys::rui_tray_set_menu(self.t.as_ptr(), citems.as_ptr(), citems.len() as c_int)
+        };
         drop(labels);
         ok
     }
     pub fn notify(&mut self, title: &str, body: &str) -> bool {
         match (CString::new(title), CString::new(body)) {
-            (Ok(t), Ok(b)) => unsafe { sys::rui_tray_notify(self.t.as_ptr(), t.as_ptr(), b.as_ptr()) },
+            (Ok(t), Ok(b)) => unsafe {
+                sys::rui_tray_notify(self.t.as_ptr(), t.as_ptr(), b.as_ptr())
+            },
             _ => false,
         }
     }
@@ -1366,15 +1507,25 @@ impl Drop for Tray {
 }
 
 fn tray_items(items: &[TrayItem]) -> (Vec<CString>, Vec<sys::rui_tray_item>) {
-    let labels: Vec<CString> = items.iter().map(|i| CString::new(i.label.as_str()).unwrap_or_default()).collect();
+    let labels: Vec<CString> = items
+        .iter()
+        .map(|i| CString::new(i.label.as_str()).unwrap_or_default())
+        .collect();
     let citems = items
         .iter()
         .zip(&labels)
         .map(|(i, l)| sys::rui_tray_item {
             id: i.id,
             label: l.as_ptr(),
-            flags: (if i.separator { sys::RUI_TRAY_ITEM_SEPARATOR } else { 0 })
-                | (if i.disabled { sys::RUI_TRAY_ITEM_DISABLED } else { 0 }),
+            flags: (if i.separator {
+                sys::RUI_TRAY_ITEM_SEPARATOR
+            } else {
+                0
+            }) | (if i.disabled {
+                sys::RUI_TRAY_ITEM_DISABLED
+            } else {
+                0
+            }),
         })
         .collect();
     (labels, citems)

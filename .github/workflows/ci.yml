@@ -66,8 +66,8 @@ jobs:
         run: cmake -S . -B build -A x64
       - name: Build
         run: cmake --build build --config Release
-      - name: Core tests (headless; window and tray need an interactive desktop)
-        run: ctest --test-dir build -C Release -R core --output-on-failure
+      - name: Headless tests (core, text, composition, regressions; window and tray need an interactive desktop)
+        run: ctest --test-dir build -C Release -R "core|text|compose|regress" --output-on-failure
 
   mingw-cross:
     runs-on: ubuntu-24.04

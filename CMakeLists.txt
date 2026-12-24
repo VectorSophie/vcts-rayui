@@ -19,7 +19,6 @@ set(CMAKE_C_EXTENSIONS OFF)
 
 # Pinned upstream sources, fetched at configure time, never vendored. raylib (zlib licence) also provides the
 # GLFW the backend builds against.
-set(RAYUI_STB_DIR ${CMAKE_BINARY_DIR}/_deps/raylib-src/src/external) # stb_image_write for test images
 set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(BUILD_GAMES OFF CACHE BOOL "" FORCE)
 set(CUSTOMIZE_BUILD ON CACHE BOOL "" FORCE)
@@ -40,6 +39,7 @@ else()
     FetchContent_Populate(raylib)
   endif()
 endif()
+set(RAYUI_STB_DIR ${raylib_SOURCE_DIR}/src/external) # stb_image(_write) for the tests' PNG files
 
 # HarfBuzz (Old MIT licence): shaping, variable-font instances and glyph outlines. Compiled as its single-file
 # amalgamation with a lean configuration (src/core/rui-hb-config.h); its heap goes through counting hooks. Set

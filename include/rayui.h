@@ -184,6 +184,7 @@ typedef struct {
     float      icon_size;   /* 0: theme icon_size */
     float      shadow_blur, shadow_y; /* floating panels; 0 blur: no shadow */
     rui_color  shadow;
+    rui_color  label;       /* a toggle's or checkbox's label text; alpha 0: the theme text colour */
 } rui_style;
 
 typedef enum {
