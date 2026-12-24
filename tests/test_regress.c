@@ -3,6 +3,7 @@
 #include "internal.h"
 #include "sample_ui.h"
 #include "test_util.h"
+#include "swr.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -186,9 +187,9 @@ static void nested_popup_layers(void) {
 /* absurd sizes and scales must not overflow pixel math */
 static void absurd_sizes(void) {
     rui_ctx *c = mk(NULL);
-    const float scales[] = { 0.0f, -1.0f, 1e9f, 0.0f / 0.0f };
+    const float scales[] = { 0.0f, -1.0f, 1e9f, NAN };
     for (int i = 0; i < 4; i++) {
-        begin(c, i == 2 ? 1e12f : 400, i == 3 ? 0.0f / 0.0f : 300, scales[i]);
+        begin(c, i == 2 ? 1e12f : 400, i == 3 ? NAN : 300, scales[i]);
         rui_box_begin(c, 0, &(rui_box){ .w = rui_fixed(1e20f), .h = rui_fixed(50), .bg = (rui_color){ 1, 2, 3, 255 }, .radius = 1e9f });
         rui_text(c, "x", NULL);
         rui_box_end(c);
@@ -211,6 +212,28 @@ static void keys_do_not_evict_clicks(void) {
     rui_destroy(c);
 }
 
+/* the reference renderer blended pixels on an edge shared by two triangles twice, so translucent areas built from
+ * several triangles showed seams the GPU does not draw (found comparing against a real GPU on Windows) */
+static void seam_paint(rui_ctx *c, rui_rect r, void *u) {
+    (void)u;
+    float area[8] = { r.x, r.y + 40, r.x + 40, r.y + 10, r.x + 80, r.y + 30, r.x + 120, r.y };
+    rui_draw_area(c, area, 4, r.y + 80, (rui_color){ 220, 60, 60, 160 });
+}
+static void reference_has_no_seams(void) {
+    rui_ctx *c = mk(NULL);
+    begin(c, 200, 120, 1);
+    rui_custom(c, rui_fixed(160), rui_fixed(100), seam_paint, NULL);
+    rui_end_frame(c);
+    swr_image img = { 0 };
+    swr_render(&img, rui_get_draw_list(c));
+    const uint8_t *row = img.rgba + (size_t)70 * (size_t)img.w * 4; /* a row below every vertex: fully inside */
+    int odd = 0;
+    for (int x = 4; x < 116; x++) odd += memcmp(row + x * 4, row + 4 * 4, 3) != 0;
+    CHECKF(odd == 0, "%d pixels of a uniform area differ from their neighbours", odd);
+    swr_free(&img);
+    rui_destroy(c);
+}
+
 int main(void) {
     RUN(id_stack_overflow);
     RUN(input_with_full_arena);
@@ -222,6 +245,7 @@ int main(void) {
     RUN(nested_popup_layers);
     RUN(absurd_sizes);
     RUN(keys_do_not_evict_clicks);
+    RUN(reference_has_no_seams);
     printf("%d checks, %d failed\n", t_checks, t_failed);
     return t_failed ? 1 : 0;
 }

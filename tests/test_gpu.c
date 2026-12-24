@@ -38,7 +38,8 @@ static void compare(rui_ctx *ctx, rui_build_fn fn, const char *name) {
     char shot[64], refp[64];
     snprintf(shot, sizeof shot, "gpu_%s.png", name);
     snprintf(refp, sizeof refp, "gpu_%s_reference.png", name);
-    for (int i = 0; i < 2; i++) rui_window_step(ctx, fn, NULL);
+    /* a step sleeps until something needs a frame; with no input queued, only a wake ends that wait */
+    for (int i = 0; i < 2; i++) { rui_window_wake(); rui_window_step(ctx, fn, NULL); }
     CHECK(rui_window_screenshot(ctx, fn, NULL, shot));
     swr_image ref = { 0 }, gpu = { 0 };
     swr_render(&ref, rui_get_draw_list(ctx)); /* the draw list of the frame just presented */
@@ -71,7 +72,9 @@ static void build_text(rui_ctx *ctx, void *u) {
 }
 
 int main(void) {
+#if !defined(_WIN32) && !defined(__APPLE__) /* X11/Wayland: no display server means nothing to draw on */
     if (!getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY")) { printf("SKIP: no display\n"); return 77; }
+#endif
     rui_ctx *ctx = rui_create(NULL);
     if (!ctx || !sample_fonts(ctx, NULL)) return 2;
     sample_state_init(&S, 200);
