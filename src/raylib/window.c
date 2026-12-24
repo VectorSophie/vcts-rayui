@@ -380,6 +380,7 @@ static void build_and_draw(rui_ctx *ctx, rui_build_fn build, void *user) {
         r = rui_end_frame(ctx);
         changed |= r.changed;
         W.stats.frames_built++;
+        if (r.again && pass + 1 < 4) rui__rl_skip(rui_get_draw_list(ctx)); /* only the last pass is drawn */
     } while (r.again && ++pass < 4);
     W.deadline = r.wake_in >= 0 ? now() + r.wake_in : -1;
     W.stats.last_build_ms = (now() - t0) * 1000.0;
@@ -398,7 +399,10 @@ static void build_and_draw(rui_ctx *ctx, rui_build_fn build, void *user) {
     if (field) rui__native_ime_position(W.win, (int)(caret.x * W.scale), (int)(caret.y * W.scale), (int)(caret.h * W.scale));
     rui__native_ime_update(W.win, ctx, field);
 
-    if (!W.shot_path[0] && (!changed || !W.visible || IsWindowMinimized())) return;
+    if (!W.shot_path[0] && (!changed || !W.visible || IsWindowMinimized())) {
+        rui__rl_skip(rui_get_draw_list(ctx));
+        return;
+    }
     double d0 = now();
     rui__rl_draw(rui_get_draw_list(ctx), &W.stats);
     if (W.shot_path[0]) { W.shot_ok = rui__rl_screenshot(W.shot_path); W.shot_path[0] = 0; }

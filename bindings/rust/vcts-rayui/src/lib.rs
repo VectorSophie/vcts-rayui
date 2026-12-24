@@ -18,9 +18,10 @@ use core::marker::PhantomData;
 use core::ptr::NonNull;
 use std::ffi::CString;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
-use vcts_rayui_sys as sys;
+pub use vcts_rayui_sys as sys;
 
 pub use sys::rui_color as Color;
+pub use sys::rui_colors as Colors;
 pub use sys::rui_rect as Rect;
 pub use sys::rui_size as Size;
 pub use sys::rui_stats as Stats;

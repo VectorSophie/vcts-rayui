@@ -59,6 +59,17 @@ static void compare(rui_ctx *ctx, rui_build_fn fn, const char *name) {
     swr_free(&ref); swr_free(&gpu);
 }
 
+/* text built while the window is hidden: its glyphs must still reach the GPU atlas when the window is drawn */
+static int g_variant;
+static void build_text(rui_ctx *ctx, void *u) {
+    (void)u;
+    rui_box b = { .dir = RUI_COL, .w = rui_grow(1), .h = rui_grow(1), .pad_l = 10, .pad_t = 10, .gap = 4 };
+    rui_box_begin(ctx, 0, &b);
+    rui_text(ctx, "Sessions newest first, records keep no content", NULL);
+    if (g_variant) rui_text(ctx, "Quartz jinx vexed by bold glyph waltz: 0123456789", NULL);
+    rui_box_end(ctx);
+}
+
 int main(void) {
     if (!getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY")) { printf("SKIP: no display\n"); return 77; }
     rui_ctx *ctx = rui_create(NULL);
@@ -69,6 +80,12 @@ int main(void) {
     while (rui_window_get_stats().frames_drawn < 2 && rui_window_step(ctx, build, NULL)) {}
     compare(ctx, build, "frame");
     compare(ctx, build_paths, "paths");
+    /* hidden: frames are built (new glyphs enter the atlas) but not drawn */
+    rui_window_set_visible(false);
+    g_variant = 1;
+    for (int i = 0; i < 3; i++) { rui_window_wake(); rui_window_step(ctx, build_text, NULL); } /* hidden windows wait without timeouts */
+    rui_window_set_visible(true);
+    compare(ctx, build_text, "hidden_then_shown");
     rui_window_close(ctx);
     rui_destroy(ctx);
     printf("%d checks, %d failed\n", t_checks, t_failed);

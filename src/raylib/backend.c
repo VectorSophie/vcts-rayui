@@ -12,6 +12,7 @@ static uint32_t  g_gen, g_size;
 static bool      g_have;
 static bool      g_swizzle;     /* GL 3.3: sample the single-channel atlas as (1,1,1,coverage) */
 static uint8_t  *g_expand;      /* fallback without the shader: luminance-alpha staging copy */
+static uint32_t  g_pend_y0 = UINT32_MAX, g_pend_y1; /* atlas rows changed by frames built but not drawn */
 static size_t    g_expand_cap;
 
 /* GL 1.1 entry points, exported by libGL and opengl32 themselves: no loader needed for these two. A custom shader
@@ -28,7 +29,14 @@ extern void RUI_GLAPI glTexParameteriv(unsigned int target, unsigned int pname, 
 #define RUI_GL_ONE 1
 #define RUI_GL_RED 0x1903
 
-void rui__rl_reset(void) { g_have = false; g_gen = 0; g_size = 0; }
+void rui__rl_reset(void) { g_have = false; g_gen = 0; g_size = 0; g_pend_y0 = UINT32_MAX; g_pend_y1 = 0; }
+
+/* A frame was built but not drawn (hidden, minimized or unchanged window): its atlas rows still need uploading. */
+void rui__rl_skip(const rui_draw_list *dl) {
+    if (dl->dirty_y1 <= dl->dirty_y0) return;
+    if (dl->dirty_y0 < g_pend_y0) g_pend_y0 = dl->dirty_y0;
+    if (dl->dirty_y1 > g_pend_y1) g_pend_y1 = dl->dirty_y1;
+}
 
 void rui__rl_release(void) {
     if (g_have) UnloadTexture(g_tex);
@@ -67,19 +75,25 @@ static void upload(const rui_draw_list *dl, rui_window_stats *st) {
             glBindTexture(RUI_GL_TEXTURE_2D, 0);
         }
         g_have = g_tex.id != 0;
+        g_pend_y0 = UINT32_MAX; g_pend_y1 = 0;
         g_gen = dl->atlas_generation;
         g_size = dl->atlas_size;
         st->atlas_uploads++;
         return;
     }
-    if (dl->dirty_y1 > dl->dirty_y0) {
-        uint32_t rows = dl->dirty_y1 - dl->dirty_y0;
-        Rectangle r = { 0, (float)dl->dirty_y0, (float)dl->atlas_size, (float)rows };
-        const uint8_t *src = dl->atlas_pixels + (size_t)dl->dirty_y0 * dl->atlas_size;
+    uint32_t y0 = dl->dirty_y0 < g_pend_y0 ? dl->dirty_y0 : g_pend_y0;
+    uint32_t y1 = dl->dirty_y1 > g_pend_y1 ? dl->dirty_y1 : g_pend_y1;
+    if (dl->dirty_y1 <= dl->dirty_y0) { y0 = g_pend_y0; y1 = g_pend_y1; }
+    if (y1 > dl->atlas_size) y1 = dl->atlas_size;
+    if (y1 > y0) {
+        uint32_t rows = y1 - y0;
+        Rectangle r = { 0, (float)y0, (float)dl->atlas_size, (float)rows };
+        const uint8_t *src = dl->atlas_pixels + (size_t)y0 * dl->atlas_size;
         const void *px = g_swizzle ? (const void *)src : expand_rows(src, dl->atlas_size, rows);
         if (px) UpdateTextureRec(g_tex, r, px);
-        st->atlas_row_uploads += dl->dirty_y1 - dl->dirty_y0;
+        st->atlas_row_uploads += rows;
     }
+    g_pend_y0 = UINT32_MAX; g_pend_y1 = 0;
 }
 
 void rui__rl_draw(const rui_draw_list *dl, rui_window_stats *st) {

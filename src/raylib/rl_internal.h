@@ -6,6 +6,7 @@
 void rui__rl_draw(const rui_draw_list *dl, rui_window_stats *st); /* BeginDrawing + quads; caller calls EndDrawing */
 void rui__rl_release(void);  /* frees GPU resources (before CloseWindow) */
 void rui__rl_reset(void);    /* forget GPU state after a new window/context */
+void rui__rl_skip(const rui_draw_list *dl); /* a built frame was not drawn: keep its atlas rows for the next upload */
 bool rui__rl_screenshot(const char *path); /* the current back buffer, at framebuffer size */
 
 /* native.c: platform calls that need OS headers, kept away from raylib.h */
