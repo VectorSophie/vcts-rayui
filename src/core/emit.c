@@ -5,7 +5,7 @@
 
 void rui__atlas_reset(rui_ctx *ctx);
 
-typedef struct { int32_t x0, y0, x1, y1; } irect;
+typedef rui_irect irect;
 
 static uint32_t pack(rui_color c) { return (uint32_t)c.r | (uint32_t)c.g << 8 | (uint32_t)c.b << 16 | (uint32_t)c.a << 24; }
 
@@ -27,6 +27,26 @@ static irect isect(irect a, irect b) {
 }
 static bool iempty(irect r) { return r.x1 <= r.x0 || r.y1 <= r.y0; }
 
+/* ---- commands -------------------------------------------------------------------------------------------------- */
+/* Returns the command new primitives of this kind/texture/clip append to, starting a new one when anything differs. */
+static rui_draw_cmd *cmd_for(rui_ctx *ctx, int kind, uint64_t texture, int tw, int th, irect clip) {
+    if (ctx->cmd_count) {
+        rui_draw_cmd *c = &ctx->cmds[ctx->cmd_count - 1];
+        if (c->kind == kind && c->texture == texture &&
+            (kind == RUI_CMD_QUADS || (c->clip_x0 == clip.x0 && c->clip_y0 == clip.y0 && c->clip_x1 == clip.x1 && c->clip_y1 == clip.y1)))
+            return c;
+    }
+    if (ctx->cmd_count >= ctx->cfg.max_cmds) { ctx->cmds_dropped++; return NULL; }
+    rui_draw_cmd *c = &ctx->cmds[ctx->cmd_count++];
+    memset(c, 0, sizeof *c);
+    c->kind = (uint8_t)kind;
+    c->texture = texture;
+    c->tex_w = (uint32_t)tw; c->tex_h = (uint32_t)th;
+    c->first = kind == RUI_CMD_QUADS ? ctx->quad_count : ctx->vert_count;
+    c->clip_x0 = clip.x0; c->clip_y0 = clip.y0; c->clip_x1 = clip.x1; c->clip_y1 = clip.y1;
+    return c;
+}
+
 /* Emits one quad clipped to `clip`. A quad whose pixel size equals its texel size maps 1:1 and its texels are shifted
  * with the clip; a stretched quad (nine-slice edge, white block) keeps its texels. */
 static void quad(rui_ctx *ctx, irect clip, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
@@ -39,6 +59,9 @@ static void quad(rui_ctx *ctx, irect clip, int32_t x0, int32_t y0, int32_t x1, i
     if (y0 < clip.y0) { if (one_y) v0 += clip.y0 - y0; y0 = clip.y0; }
     if (y1 > clip.y1) { if (one_y) v1 -= y1 - clip.y1; y1 = clip.y1; }
     if (ctx->quad_count >= ctx->cfg.max_quads) { ctx->quads_dropped++; return; }
+    rui_draw_cmd *c = cmd_for(ctx, RUI_CMD_QUADS, 0, 0, 0, clip);
+    if (!c) return;
+    c->count++;
     rui_quad *q = &ctx->quads[ctx->quad_count++];
     q->x0 = (float)x0; q->y0 = (float)y0; q->x1 = (float)x1; q->y1 = (float)y1;
     q->u0 = (uint16_t)u0; q->v0 = (uint16_t)v0; q->u1 = (uint16_t)u1; q->v1 = (uint16_t)v1;
@@ -262,6 +285,16 @@ static void emit_node(rui_ctx *ctx, rui_node *n, irect clip) {
             quad(ctx, clip, x, y, x + sp->w, y + sp->h, sp->x, sp->y, sp->x + sp->w, sp->y + sp->h, pack(n->color));
         }
     }
+    if (n->kind == RUI_NODE_CUSTOM && n->paint && !iempty(vis)) {
+        ctx->painting = true;
+        ctx->paint_clip[0] = vis.x0; ctx->paint_clip[1] = vis.y0; ctx->paint_clip[2] = vis.x1; ctx->paint_clip[3] = vis.y1;
+        rui_rect lr = { n->x, n->y, n->w, n->h };
+        n->paint(ctx, lr, n->paint_user);
+        ctx->painting = false;
+    } else if (n->kind == RUI_NODE_IMAGE && n->texture) {
+        rui__image_quad(ctx, vis, (float)r.x0, (float)r.y0, (float)r.x1, (float)r.y1, n->texture, n->tex_w, n->tex_h,
+                        0, 0, (float)n->tex_w, (float)n->tex_h, pack(n->color));
+    }
     if (n->focus_ring) {
         int g = RUI_MAX(1, px(ctx, 2.0f));
         irect fr = { r.x0 - g, r.y0 - g, r.x1 + g, r.y1 + g };
@@ -272,6 +305,8 @@ static void emit_node(rui_ctx *ctx, rui_node *n, irect clip) {
 static void emit_pass(rui_ctx *ctx) {
     ctx->quad_count = 0;
     ctx->quads_dropped = 0;
+    ctx->vert_count = ctx->verts_dropped = 0;
+    ctx->cmd_count = ctx->cmds_dropped = 0;
     ctx->hit_count[ctx->cur] = 0;
     ctx->sem_count[ctx->cur] = 0;
     irect window = { 0, 0, px(ctx, ctx->width), px(ctx, ctx->height) };
@@ -340,4 +375,186 @@ void rui__emit(rui_ctx *ctx) {
         ctx->stats.layout_passes = 2;
         ctx->atlas_full_this_emit = false; /* a frame needing more than the whole atlas just misses some glyphs */
     }
+}
+
+/* ---- triangles and custom painting ------------------------------------------------------------------------------ */
+static void vert(rui_ctx *ctx, float x, float y, float u, float v, uint32_t color) {
+    rui_vertex *p = &ctx->verts[ctx->vert_count++];
+    p->x = x; p->y = y; p->u = u; p->v = v; p->color = color;
+}
+
+/* reserves n vertices in a triangle command; false when out of room (counted) */
+static bool tri_begin(rui_ctx *ctx, uint32_t n, uint64_t texture, int tw, int th, irect clip) {
+    if (ctx->vert_count + n > ctx->cfg.max_vertices) { ctx->verts_dropped += n; return false; }
+    rui_draw_cmd *c = cmd_for(ctx, RUI_CMD_TRIANGLES, texture, tw, th, clip);
+    if (!c) return false;
+    c->count += n;
+    return true;
+}
+
+void rui__image_quad(rui_ctx *ctx, irect clip, float x0, float y0, float x1, float y1, uint64_t tex, int tw, int th,
+                     float u0, float v0, float u1, float v1, uint32_t color) {
+    if (iempty(clip) || x1 <= clip.x0 || x0 >= clip.x1 || y1 <= clip.y0 || y0 >= clip.y1) return;
+    if (!tri_begin(ctx, 6, tex, tw, th, clip)) return;
+    vert(ctx, x0, y0, u0, v0, color); vert(ctx, x0, y1, u0, v1, color); vert(ctx, x1, y1, u1, v1, color);
+    vert(ctx, x0, y0, u0, v0, color); vert(ctx, x1, y1, u1, v1, color); vert(ctx, x1, y0, u1, v0, color);
+}
+
+static irect paint_clip(const rui_ctx *ctx) {
+    irect c = { ctx->paint_clip[0], ctx->paint_clip[1], ctx->paint_clip[2], ctx->paint_clip[3] };
+    return c;
+}
+
+static uint32_t with_alpha(uint32_t c, float a) {
+    uint32_t al = (uint32_t)((float)(c >> 24) * RUI_CLAMP(a, 0.0f, 1.0f) + 0.5f);
+    return (c & 0x00FFFFFFu) | al << 24;
+}
+
+/* white texel centre for untextured triangles */
+#define WU 1.5f
+#define WV 1.5f
+
+void rui_draw_rect(rui_ctx *ctx, rui_rect r, float radius, rui_color color) {
+    if (!ctx->painting) return;
+    irect ir = { px(ctx, r.x), px(ctx, r.y), px(ctx, r.x + r.w), px(ctx, r.y + r.h) };
+    fill_rect(ctx, isect(paint_clip(ctx), paint_clip(ctx)), ir, px(ctx, radius), pack(color));
+}
+
+void rui_draw_rect_lines(rui_ctx *ctx, rui_rect r, float radius, float width, rui_color color) {
+    if (!ctx->painting) return;
+    irect ir = { px(ctx, r.x), px(ctx, r.y), px(ctx, r.x + r.w), px(ctx, r.y + r.h) };
+    stroke_rect(ctx, paint_clip(ctx), ir, px(ctx, radius), RUI_MAX(1, px(ctx, width)), pack(color));
+}
+
+/* Anti-aliased polyline: a core band of the stroke width plus a one-pixel fringe fading to transparent on each side.
+ * Normals at joints are averaged (mitred) and limited so very sharp turns do not spike. */
+void rui_draw_polyline(rui_ctx *ctx, const float *xy, int n, float width, rui_color color) {
+    if (!ctx->painting || n < 2 || !xy) return;
+    const float s = ctx->scale, hw = RUI_MAX(0.5f, width * s * 0.5f - 0.5f), fr = 1.0f;
+    uint32_t c = pack(color), c0 = with_alpha(c, 0);
+    if (n > 1024) n = 1024;
+    float nx[1024], ny[1024];
+    for (int i = 0; i < n; i++) { /* per-point averaged normal */
+        float ax = 0, ay = 0;
+        for (int k = -1; k <= 0; k++) {
+            int i0 = i + k, i1 = i + k + 1;
+            if (i0 < 0 || i1 >= n) continue;
+            float dx = (xy[i1 * 2] - xy[i0 * 2]) * s, dy = (xy[i1 * 2 + 1] - xy[i0 * 2 + 1]) * s, l = sqrtf(dx * dx + dy * dy);
+            if (l > 1e-6f) { ax += -dy / l; ay += dx / l; }
+        }
+        float l2 = ax * ax + ay * ay;
+        if (l2 > 1e-6f) {
+            float inv = 1.0f / l2; /* miter: normal / cos(half angle) */
+            if (inv > 4.0f) inv = 4.0f; /* limit */
+            ax *= inv; ay *= inv;
+            /* the averaged vector has length 2cos(a/2) when both segments exist: scale back to unit miter */
+            if (i > 0 && i < n - 1) { ax *= 2.0f; ay *= 2.0f; }
+        }
+        nx[i] = ax; ny[i] = ay;
+    }
+    irect clip = paint_clip(ctx);
+    for (int i = 0; i + 1 < n; i++) {
+        if (!tri_begin(ctx, 18, 0, 0, 0, clip)) return;
+        float ax = xy[i * 2] * s, ay = xy[i * 2 + 1] * s, bx = xy[i * 2 + 2] * s, by = xy[i * 2 + 3] * s;
+        float an = hw, af = hw + fr;
+        /* inner band a+ a- b- b+ ; outer fringes */
+        float ap[2] = { ax + nx[i] * an, ay + ny[i] * an }, am[2] = { ax - nx[i] * an, ay - ny[i] * an };
+        float bp[2] = { bx + nx[i + 1] * an, by + ny[i + 1] * an }, bm[2] = { bx - nx[i + 1] * an, by - ny[i + 1] * an };
+        float apo[2] = { ax + nx[i] * af, ay + ny[i] * af }, amo[2] = { ax - nx[i] * af, ay - ny[i] * af };
+        float bpo[2] = { bx + nx[i + 1] * af, by + ny[i + 1] * af }, bmo[2] = { bx - nx[i + 1] * af, by - ny[i + 1] * af };
+        vert(ctx, ap[0], ap[1], WU, WV, c); vert(ctx, am[0], am[1], WU, WV, c); vert(ctx, bm[0], bm[1], WU, WV, c);
+        vert(ctx, ap[0], ap[1], WU, WV, c); vert(ctx, bm[0], bm[1], WU, WV, c); vert(ctx, bp[0], bp[1], WU, WV, c);
+        vert(ctx, apo[0], apo[1], WU, WV, c0); vert(ctx, ap[0], ap[1], WU, WV, c); vert(ctx, bp[0], bp[1], WU, WV, c);
+        vert(ctx, apo[0], apo[1], WU, WV, c0); vert(ctx, bp[0], bp[1], WU, WV, c); vert(ctx, bpo[0], bpo[1], WU, WV, c0);
+        vert(ctx, am[0], am[1], WU, WV, c); vert(ctx, amo[0], amo[1], WU, WV, c0); vert(ctx, bmo[0], bmo[1], WU, WV, c0);
+        vert(ctx, am[0], am[1], WU, WV, c); vert(ctx, bmo[0], bmo[1], WU, WV, c0); vert(ctx, bm[0], bm[1], WU, WV, c);
+    }
+}
+
+void rui_draw_line(rui_ctx *ctx, float x0, float y0, float x1, float y1, float width, rui_color color) {
+    float p[4] = { x0, y0, x1, y1 };
+    rui_draw_polyline(ctx, p, 2, width, color);
+}
+
+void rui_draw_area(rui_ctx *ctx, const float *xy, int n, float baseline, rui_color color) {
+    if (!ctx->painting || n < 2 || !xy) return;
+    const float s = ctx->scale;
+    uint32_t c = pack(color);
+    irect clip = paint_clip(ctx);
+    for (int i = 0; i + 1 < n; i++) {
+        if (!tri_begin(ctx, 6, 0, 0, 0, clip)) return;
+        float ax = xy[i * 2] * s, ay = xy[i * 2 + 1] * s, bx = xy[i * 2 + 2] * s, by = xy[i * 2 + 3] * s, b = baseline * s;
+        vert(ctx, ax, ay, WU, WV, c); vert(ctx, ax, b, WU, WV, c); vert(ctx, bx, b, WU, WV, c);
+        vert(ctx, ax, ay, WU, WV, c); vert(ctx, bx, b, WU, WV, c); vert(ctx, bx, by, WU, WV, c);
+    }
+}
+
+void rui_draw_convex(rui_ctx *ctx, const float *xy, int n, rui_color color) {
+    if (!ctx->painting || n < 3 || !xy) return;
+    if (n > 512) n = 512;
+    const float s = ctx->scale;
+    uint32_t c = pack(color), c0 = with_alpha(c, 0);
+    irect clip = paint_clip(ctx);
+    float cx = 0, cy = 0, area = 0;
+    for (int i = 0; i < n; i++) { cx += xy[i * 2]; cy += xy[i * 2 + 1]; }
+    cx = cx / (float)n * s; cy = cy / (float)n * s;
+    for (int i = 0; i < n; i++) { int j = (i + 1) % n; area += xy[i * 2] * xy[j * 2 + 1] - xy[j * 2] * xy[i * 2 + 1]; }
+    float sign = area < 0 ? -1.0f : 1.0f;
+    for (int i = 0; i < n; i++) {
+        int j = (i + 1) % n;
+        float ax = xy[i * 2] * s, ay = xy[i * 2 + 1] * s, bx = xy[j * 2] * s, by = xy[j * 2 + 1] * s;
+        float dx = bx - ax, dy = by - ay, l = sqrtf(dx * dx + dy * dy);
+        if (l < 1e-6f) continue;
+        float ox = dy / l * sign, oy = -dx / l * sign; /* outward normal */
+        float ix = -ox * 0.5f, iy = -oy * 0.5f;
+        if (!tri_begin(ctx, 9, 0, 0, 0, clip)) return;
+        vert(ctx, cx, cy, WU, WV, c); vert(ctx, ax + ix, ay + iy, WU, WV, c); vert(ctx, bx + ix, by + iy, WU, WV, c);
+        vert(ctx, ax + ix, ay + iy, WU, WV, c); vert(ctx, ax + ox * 0.5f, ay + oy * 0.5f, WU, WV, c0); vert(ctx, bx + ox * 0.5f, by + oy * 0.5f, WU, WV, c0);
+        vert(ctx, ax + ix, ay + iy, WU, WV, c); vert(ctx, bx + ox * 0.5f, by + oy * 0.5f, WU, WV, c0); vert(ctx, bx + ix, by + iy, WU, WV, c);
+    }
+}
+
+void rui_draw_icon(rui_ctx *ctx, rui_rect r, int icon, rui_color color) {
+    if (!ctx->painting) return;
+    int size = px(ctx, RUI_MIN(r.w, r.h));
+    const rui_sprite *sp = rui__icon_sprite(ctx, icon, size);
+    if (!sp) return;
+    int32_t x = px(ctx, r.x) + (px(ctx, r.w) - sp->w) / 2, y = px(ctx, r.y) + (px(ctx, r.h) - sp->h) / 2;
+    quad(ctx, paint_clip(ctx), x, y, x + sp->w, y + sp->h, sp->x, sp->y, sp->x + sp->w, sp->y + sp->h, pack(color));
+}
+
+void rui_draw_image(rui_ctx *ctx, rui_rect r, uint64_t texture, int tex_w, int tex_h, rui_rect src, rui_color tint) {
+    if (!ctx->painting || !texture) return;
+    rui__image_quad(ctx, paint_clip(ctx), r.x * ctx->scale, r.y * ctx->scale, (r.x + r.w) * ctx->scale, (r.y + r.h) * ctx->scale,
+                    texture, tex_w, tex_h, src.x, src.y, src.x + src.w, src.y + src.h, pack(tint));
+}
+
+void rui_draw_callback(rui_ctx *ctx, rui_rect r, rui_backend_fn fn, void *user) {
+    if (!ctx->painting || !fn) return;
+    if (ctx->cmd_count >= ctx->cfg.max_cmds) { ctx->cmds_dropped++; return; }
+    rui_draw_cmd *c = &ctx->cmds[ctx->cmd_count++];
+    memset(c, 0, sizeof *c);
+    c->kind = RUI_CMD_CALLBACK;
+    c->clip_x0 = ctx->paint_clip[0]; c->clip_y0 = ctx->paint_clip[1]; c->clip_x1 = ctx->paint_clip[2]; c->clip_y1 = ctx->paint_clip[3];
+    c->x = r.x * ctx->scale; c->y = r.y * ctx->scale; c->w = r.w * ctx->scale; c->h = r.h * ctx->scale;
+    c->fn = fn; c->user = user;
+}
+
+void rui_draw_text(rui_ctx *ctx, float x, float y, const char *utf8, const rui_text_style *style) {
+    if (!ctx->painting || !utf8) return;
+    rui_node tmp;
+    memset(&tmp, 0, sizeof tmp);
+    tmp.kind = RUI_NODE_TEXT;
+    tmp.text = utf8;
+    tmp.text_len = (uint32_t)strlen(utf8);
+    tmp.font_size = style && style->size > 0 ? style->size : ctx->theme.text_size;
+    tmp.font_role = style ? (uint8_t)style->role : 0;
+    tmp.color = style && style->color.a ? style->color : ctx->theme.color[RUI_C_TEXT];
+    tmp.overflow = RUI_TEXT_CLIP;
+    tmp.caret = -1;
+    tmp.x = x; tmp.y = y;
+    tmp.w = rui__measure(ctx, rui__role_font(ctx, tmp.font_role), tmp.font_size, utf8, tmp.text_len) + 1;
+    tmp.h = tmp.font_size * ctx->theme.line_height;
+    tmp.fit_h = tmp.h;
+    emit_text(ctx, &tmp, paint_clip(ctx));
 }

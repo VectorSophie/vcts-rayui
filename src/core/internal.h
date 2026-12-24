@@ -16,6 +16,14 @@
 #define RUI_FRAME_CLICKS   8
 #define RUI_POPUP_STACK    8
 #define RUI_GLYPH_LOOKUP   4096  /* codepoint -> (font, glyph) cache entries, power of two */
+#define RUI_MAX_CUSTOM_ICONS   128
+#define RUI_ICON_SUBPATHS      64     /* per icon */
+#define RUI_ICON_SUBPATH_POOL  2048
+#define RUI_ICON_POINT_POOL    16384
+#define RUI_ICON_RASTER_PTS    16384  /* polygon scratch when rasterizing a custom icon */
+#define RUI_ICON_RASTER_POLYS  2048
+
+typedef struct { float x, y; } rui_pt;
 
 #define RUI_MIN(a, b) ((a) < (b) ? (a) : (b))
 #define RUI_MAX(a, b) ((a) > (b) ? (a) : (b))
@@ -35,7 +43,7 @@ char *rui__arena_strdup(rui_arena *a, const char *s, size_t len);
 typedef struct rui_font_slot rui_font_slot; /* defined in text.c (wraps stbtt_fontinfo) */
 
 /* ---- nodes ---------------------------------------------------------------------------------------------------- */
-enum { RUI_NODE_BOX, RUI_NODE_TEXT, RUI_NODE_SPRITE, RUI_NODE_SPACER };
+enum { RUI_NODE_BOX, RUI_NODE_TEXT, RUI_NODE_SPRITE, RUI_NODE_SPACER, RUI_NODE_CUSTOM, RUI_NODE_IMAGE };
 
 /* Sprite keys: what the atlas holds. */
 enum { RUI_SPR_GLYPH = 1, RUI_SPR_FILL, RUI_SPR_RING, RUI_SPR_SHADOW, RUI_SPR_ICON, RUI_SPR_SHAPE };
@@ -59,6 +67,11 @@ typedef struct {
     /* text input decorations (RUI_NODE_TEXT inside a text field) */
     float     scroll_x;
     int32_t   caret, sel_a, sel_b; /* byte offsets; caret < 0 hides the caret */
+    /* custom paint / image */
+    rui_paint_fn paint;
+    void     *paint_user;
+    uint64_t  texture;
+    int32_t   tex_w, tex_h;
     /* floating */
     rui_rect  anchor;
     uint8_t   placement;          /* 0 point, 1 below/above anchor rect */
@@ -129,6 +142,9 @@ typedef struct {
 
 typedef struct { rui_id id; float row_h; int *selected; int count, first, last; } rui_list_frame;
 
+typedef struct { uint32_t first, count; bool closed, fill; float stroke_w; } rui_icon_subpath;
+typedef struct { float vb_x, vb_y, vb_w, vb_h; uint32_t first_sub; int sub_count; } rui_custom_icon;
+
 /* ---- context -------------------------------------------------------------------------------------------------- */
 struct rui_ctx {
     rui_config cfg;
@@ -147,6 +163,12 @@ struct rui_ctx {
     /* output */
     rui_quad  *quads;
     uint32_t   quad_count, quads_dropped;
+    rui_vertex *verts;
+    uint32_t   vert_count, verts_dropped;
+    rui_draw_cmd *cmds;
+    uint32_t   cmd_count, cmds_dropped;
+    bool       painting;          /* inside a rui_custom paint callback */
+    int32_t    paint_clip[4];     /* its clip, physical pixels */
     uint64_t   presented_hash;
     bool       invalidated;
     rui_draw_list dl;
@@ -184,6 +206,16 @@ struct rui_ctx {
     float      *raster_acc;       /* coverage accumulation, (RUI_SPRITE_MAX^2 + pad) floats */
 
     rui_theme  theme;
+
+    /* application icons (svg.c) */
+    rui_custom_icon  *icons;
+    int               icon_count;
+    rui_icon_subpath *icon_subs;
+    uint32_t          icon_sub_used;
+    float            *icon_pts;
+    uint32_t          icon_pt_used;
+    rui_pt           *icon_raster_pts;
+    int              *icon_raster_counts;
 
     /* frame inputs */
     float      width, height, scale;
@@ -280,13 +312,17 @@ const rui_sprite *rui__shape_sprite(rui_ctx *ctx, int shape, int size_px);
 void              rui__atlas_frame_begin(rui_ctx *ctx);
 
 /* icons.c: outline geometry for icons and shapes in a 0..16 design grid. Returns vertex count written. */
-typedef struct { float x, y; } rui_pt;
 int rui__icon_polys(int icon, rui_pt *pts, int *counts, int max_pts, int max_polys, float size_px);
 int rui__shape_polys(int shape, rui_pt *pts, int *counts, int max_pts, int max_polys, float size_px);
+int rui__custom_icon_polys(rui_ctx *ctx, int icon, rui_pt *pts, int *counts, int max_pts, int max_polys, float size_px);
 
 /* raster.c: anti-aliased polygon fill (non-zero winding union) into an 8-bit coverage buffer. */
 void rui__raster_polys(float *acc, uint8_t *dst, int w, int h, const rui_pt *pts, const int *counts, int npolys);
 #define RUI_SPRITE_MAX 256 /* largest rasterized shape/icon/shadow edge in pixels */
+
+typedef struct { int32_t x0, y0, x1, y1; } rui_irect;
+void rui__image_quad(rui_ctx *ctx, rui_irect clip, float x0, float y0, float x1, float y1, uint64_t tex, int tw, int th,
+                     float u0, float v0, float u1, float v1, uint32_t color);
 
 /* layout.c */
 void rui__layout(rui_ctx *ctx);

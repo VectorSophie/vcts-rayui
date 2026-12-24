@@ -44,6 +44,8 @@ rui_config rui_config_default(void) {
     c.frame_arena_bytes = 128 * 1024;
     c.max_nodes = 4096;
     c.max_quads = 16384;
+    c.max_vertices = 8192;
+    c.max_cmds = 512;
     c.state_slots = 2048;
     c.glyph_slots = 4096;
     c.atlas_min = 512;
@@ -57,6 +59,8 @@ rui_ctx *rui_create(const rui_config *in) {
     if (!cfg.frame_arena_bytes) cfg.frame_arena_bytes = def.frame_arena_bytes;
     if (!cfg.max_nodes) cfg.max_nodes = def.max_nodes;
     if (!cfg.max_quads) cfg.max_quads = def.max_quads;
+    if (!cfg.max_vertices) cfg.max_vertices = def.max_vertices;
+    if (!cfg.max_cmds) cfg.max_cmds = def.max_cmds;
     if (!cfg.state_slots) cfg.state_slots = def.state_slots;
     if (!cfg.glyph_slots) cfg.glyph_slots = def.glyph_slots;
     if (!cfg.atlas_min) cfg.atlas_min = def.atlas_min;
@@ -88,6 +92,15 @@ rui_ctx *rui_create(const rui_config *in) {
     }
     ctx->nodes = rui__alloc(ctx, sizeof(rui_node) * cfg.max_nodes);
     ctx->quads = rui__alloc(ctx, sizeof(rui_quad) * cfg.max_quads);
+    ctx->verts = rui__alloc(ctx, sizeof(rui_vertex) * cfg.max_vertices);
+    ctx->icons = rui__alloc(ctx, sizeof(rui_custom_icon) * RUI_MAX_CUSTOM_ICONS);
+    ctx->icon_subs = rui__alloc(ctx, sizeof(rui_icon_subpath) * RUI_ICON_SUBPATH_POOL);
+    ctx->icon_pts = rui__alloc(ctx, sizeof(float) * 2 * RUI_ICON_POINT_POOL);
+    ctx->icon_raster_pts = rui__alloc(ctx, sizeof(rui_pt) * RUI_ICON_RASTER_PTS);
+    ctx->icon_raster_counts = rui__alloc(ctx, sizeof(int) * RUI_ICON_RASTER_POLYS);
+    ok = ok && ctx->icons && ctx->icon_subs && ctx->icon_pts && ctx->icon_raster_pts && ctx->icon_raster_counts;
+    ctx->cmds = rui__alloc(ctx, sizeof(rui_draw_cmd) * cfg.max_cmds);
+    ok = ok && ctx->verts && ctx->cmds;
     ctx->states = rui__alloc(ctx, sizeof(rui_state) * cfg.state_slots);
     ctx->states_scratch = rui__alloc(ctx, sizeof(rui_state) * cfg.state_slots);
     ok = ok && ctx->nodes && ctx->quads && ctx->states && ctx->states_scratch;
@@ -114,6 +127,13 @@ void rui_destroy(rui_ctx *ctx) {
     }
     rui__free(ctx, ctx->nodes);
     rui__free(ctx, ctx->quads);
+    rui__free(ctx, ctx->verts);
+    rui__free(ctx, ctx->icons);
+    rui__free(ctx, ctx->icon_subs);
+    rui__free(ctx, ctx->icon_pts);
+    rui__free(ctx, ctx->icon_raster_pts);
+    rui__free(ctx, ctx->icon_raster_counts);
+    rui__free(ctx, ctx->cmds);
     rui__free(ctx, ctx->states);
     rui__free(ctx, ctx->states_scratch);
     ctx->cfg.free(ctx, ctx->cfg.alloc_user);
@@ -618,6 +638,15 @@ void rui_request_wake(rui_ctx *ctx, double seconds) {
 
 void rui_invalidate(rui_ctx *ctx) { ctx->invalidated = true; }
 
+static uint64_t hash_bytes(const void *p, size_t n) {
+    const unsigned char *b = p;
+    uint64_t h = 0xcbf29ce484222325ull;
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) { uint64_t w; memcpy(&w, b + i, 8); h = (h ^ w) * 0x100000001b3ull; h ^= h >> 29; }
+    for (; i < n; i++) h = (h ^ b[i]) * 0x100000001b3ull;
+    return h;
+}
+
 static uint64_t hash_quads(const rui_quad *q, uint32_t n) {
     const unsigned char *b = (const unsigned char *)q;
     size_t words = (size_t)n * sizeof(rui_quad) / 8;
@@ -652,6 +681,13 @@ rui_frame_result rui_end_frame(rui_ctx *ctx) {
 
     uint32_t wpx = (uint32_t)lroundf(ctx->width * ctx->scale), hpx = (uint32_t)lroundf(ctx->height * ctx->scale);
     uint64_t h = hash_quads(ctx->quads, ctx->quad_count);
+    h ^= hash_bytes(ctx->verts, sizeof(rui_vertex) * ctx->vert_count) * 3u;
+    for (uint32_t i = 0; i < ctx->cmd_count; i++) { /* pointers and handles count: a callback's output is unknown */
+        const rui_draw_cmd *c = &ctx->cmds[i];
+        uint64_t k[6] = { c->kind, c->texture, c->first | (uint64_t)c->count << 32, (uint64_t)(uintptr_t)c->fn,
+                          (uint64_t)(uintptr_t)c->user, (uint64_t)(uint32_t)c->clip_x0 | (uint64_t)(uint32_t)c->clip_y1 << 32 };
+        h ^= hash_bytes(k, sizeof k) + i;
+    }
     h ^= ((uint64_t)ctx->atlas_gen << 48) ^ ((uint64_t)wpx << 24) ^ hpx;
     h ^= (uint64_t)ctx->theme.color[RUI_C_BG].r << 8 ^ (uint64_t)ctx->theme.color[RUI_C_BG].g << 16 ^ ctx->theme.color[RUI_C_BG].b;
     bool atlas_dirty = ctx->dirty_y1 > ctx->dirty_y0;
@@ -668,6 +704,10 @@ rui_frame_result rui_end_frame(rui_ctx *ctx) {
     rui_draw_list *dl = &ctx->dl;
     dl->quads = ctx->quads;
     dl->quad_count = ctx->quad_count;
+    dl->vertices = ctx->verts;
+    dl->vertex_count = ctx->vert_count;
+    dl->cmds = ctx->cmds;
+    dl->cmd_count = ctx->cmd_count;
     dl->atlas_pixels = ctx->atlas;
     dl->atlas_size = ctx->atlas_size;
     dl->atlas_generation = ctx->atlas_gen;
@@ -681,10 +721,12 @@ rui_frame_result rui_end_frame(rui_ctx *ctx) {
     rui_stats *st = &ctx->stats;
     st->nodes = ctx->node_count;
     st->quads = ctx->quad_count;
+    st->vertices = ctx->vert_count;
+    st->cmds = ctx->cmd_count;
     st->state_used = ctx->state_used;
     st->glyphs_cached = ctx->sprite_used;
     st->nodes_dropped = ctx->nodes_dropped;
-    st->quads_dropped = ctx->quads_dropped;
+    st->quads_dropped = ctx->quads_dropped + ctx->verts_dropped + ctx->cmds_dropped;
     st->arena_overflows = ctx->arena[ctx->cur].overflows;
     st->glyph_rasterized = ctx->rasterized;
     st->atlas_resets = ctx->atlas_resets;

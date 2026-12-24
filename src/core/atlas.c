@@ -247,10 +247,18 @@ static const rui_sprite *poly_sprite(rui_ctx *ctx, unsigned kind, int which, int
     if (s || ctx->atlas_full_this_emit) return s;
     rui_pt pts[4096];
     int counts[160];
-    int np = kind == RUI_SPR_ICON ? rui__icon_polys(which, pts, counts, 4096, 160, (float)size_px)
+    int np;
+    rui_pt *pp = pts;
+    int *cp = counts;
+    if (kind == RUI_SPR_ICON && which >= RUI_ICON_COUNT) { /* application icon: larger heap scratch */
+        pp = ctx->icon_raster_pts; cp = ctx->icon_raster_counts;
+        np = rui__custom_icon_polys(ctx, which, pp, cp, RUI_ICON_RASTER_PTS, RUI_ICON_RASTER_POLYS, (float)size_px);
+    } else {
+        np = kind == RUI_SPR_ICON ? rui__icon_polys(which, pts, counts, 4096, 160, (float)size_px)
                                   : rui__shape_polys(which, pts, counts, 4096, 160, (float)size_px);
+    }
     if (np < 0) return NULL;
-    rui__raster_polys(ctx->raster_acc, ctx->raster_scratch, size_px, size_px, pts, counts, np);
+    rui__raster_polys(ctx->raster_acc, ctx->raster_scratch, size_px, size_px, pp, cp, np);
     return sprite_store(ctx, key, ctx->raster_scratch, size_px, size_px, 0, 0);
 }
 

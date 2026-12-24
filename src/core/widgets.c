@@ -51,7 +51,7 @@ static void sprite_node(rui_ctx *ctx, int kind, int which, float size, rui_color
     n->color = color.a ? color : tok(ctx)[RUI_C_TEXT_MUTED];
 }
 
-void rui_icon(rui_ctx *ctx, rui_icon_kind icon, float size, rui_color color) { sprite_node(ctx, RUI_SPR_ICON, icon, size, color); }
+void rui_icon(rui_ctx *ctx, int icon, float size, rui_color color) { sprite_node(ctx, RUI_SPR_ICON, icon, size, color); }
 void rui_shape(rui_ctx *ctx, rui_shape_kind shape, float size, rui_color color) { sprite_node(ctx, RUI_SPR_SHAPE, shape, size, color); }
 
 /* ---- buttons -------------------------------------------------------------------------------------------------- */
@@ -604,4 +604,21 @@ rui_rect rui_place_near(rui_rect a, float w, float h, rui_rect work, float m) {
     r.x = RUI_CLAMP(r.x, work.x + m, RUI_MAX(work.x + m, work.x + work.w - w - m));
     r.y = RUI_CLAMP(r.y, work.y + m, RUI_MAX(work.y + m, work.y + work.h - h - m));
     return r;
+}
+
+/* ---- custom painting and images ------------------------------------------------------------------------------- */
+void rui_custom(rui_ctx *ctx, rui_size w, rui_size h, rui_paint_fn paint, void *user) {
+    rui_node *n = rui__node_push(ctx, RUI_NODE_CUSTOM, 0);
+    if (!n) return;
+    n->sw = w; n->sh = h;
+    n->paint = paint; n->paint_user = user;
+}
+
+void rui_image(rui_ctx *ctx, uint64_t texture, int tex_w, int tex_h, rui_size w, rui_size h) {
+    rui_node *n = rui__node_push(ctx, RUI_NODE_IMAGE, 0);
+    if (!n) return;
+    n->sw = w.kind ? w : rui_fixed((float)tex_w);
+    n->sh = h.kind ? h : rui_fixed((float)tex_h);
+    n->texture = texture; n->tex_w = tex_w; n->tex_h = tex_h;
+    n->color = (rui_color){ 255, 255, 255, 255 };
 }

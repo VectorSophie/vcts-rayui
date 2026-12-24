@@ -88,21 +88,50 @@ void rui__rl_draw(const rui_draw_list *dl, rui_window_stats *st) {
     upload(dl, st);
     if (!g_have) return;
     const float inv = 1.0f / (float)dl->atlas_size;
-    rlSetTexture(g_tex.id);
-    rlBegin(RL_QUADS);
-    for (uint32_t i = 0; i < dl->quad_count; i++) {
-        const rui_quad *q = &dl->quads[i];
-        unsigned char r = (unsigned char)(q->color), g = (unsigned char)(q->color >> 8),
-                      b = (unsigned char)(q->color >> 16), a = (unsigned char)(q->color >> 24);
-        float u0 = q->u0 * inv, v0 = q->v0 * inv, u1 = q->u1 * inv, v1 = q->v1 * inv;
-        rlColor4ub(r, g, b, a);
-        rlTexCoord2f(u0, v0); rlVertex2f(q->x0, q->y0);
-        rlTexCoord2f(u0, v1); rlVertex2f(q->x0, q->y1);
-        rlTexCoord2f(u1, v1); rlVertex2f(q->x1, q->y1);
-        rlTexCoord2f(u1, v0); rlVertex2f(q->x1, q->y0);
+    for (uint32_t ci = 0; ci < dl->cmd_count; ci++) {
+        const rui_draw_cmd *c = &dl->cmds[ci];
+        if (c->kind == RUI_CMD_QUADS) {
+            rlSetTexture(g_tex.id);
+            rlBegin(RL_QUADS);
+            for (uint32_t i = c->first; i < c->first + c->count; i++) {
+                const rui_quad *q = &dl->quads[i];
+                unsigned char r = (unsigned char)(q->color), g = (unsigned char)(q->color >> 8),
+                              b = (unsigned char)(q->color >> 16), a = (unsigned char)(q->color >> 24);
+                float u0 = q->u0 * inv, v0 = q->v0 * inv, u1 = q->u1 * inv, v1 = q->v1 * inv;
+                rlColor4ub(r, g, b, a);
+                rlTexCoord2f(u0, v0); rlVertex2f(q->x0, q->y0);
+                rlTexCoord2f(u0, v1); rlVertex2f(q->x0, q->y1);
+                rlTexCoord2f(u1, v1); rlVertex2f(q->x1, q->y1);
+                rlTexCoord2f(u1, v0); rlVertex2f(q->x1, q->y0);
+            }
+            rlEnd();
+            rlSetTexture(0);
+        } else if (c->kind == RUI_CMD_TRIANGLES) {
+            /* custom paths and application textures: GPU scissor instead of CPU clipping */
+            BeginScissorMode(c->clip_x0, c->clip_y0, c->clip_x1 - c->clip_x0, c->clip_y1 - c->clip_y0);
+            unsigned int tex = c->texture ? (unsigned int)c->texture : g_tex.id;
+            float iu = c->texture ? 1.0f / (float)(c->tex_w ? c->tex_w : 1) : inv;
+            float iv = c->texture ? 1.0f / (float)(c->tex_h ? c->tex_h : 1) : inv;
+            rlSetTexture(tex);
+            rlBegin(RL_TRIANGLES);
+            for (uint32_t i = c->first; i < c->first + c->count; i++) {
+                const rui_vertex *v = &dl->vertices[i];
+                rlColor4ub((unsigned char)v->color, (unsigned char)(v->color >> 8), (unsigned char)(v->color >> 16),
+                           (unsigned char)(v->color >> 24));
+                rlTexCoord2f(v->u * iu, v->v * iv);
+                rlVertex2f(v->x, v->y);
+            }
+            rlEnd();
+            rlSetTexture(0);
+            EndScissorMode();
+        } else if (c->kind == RUI_CMD_CALLBACK && c->fn) {
+            rlDrawRenderBatchActive();
+            BeginScissorMode(c->clip_x0, c->clip_y0, c->clip_x1 - c->clip_x0, c->clip_y1 - c->clip_y0);
+            c->fn(c, c->user);
+            rlDrawRenderBatchActive();
+            EndScissorMode();
+        }
     }
-    rlEnd();
-    rlSetTexture(0);
 }
 
 bool rui__rl_screenshot(const char *path) {

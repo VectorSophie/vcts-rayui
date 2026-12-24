@@ -47,6 +47,8 @@ typedef struct {
     size_t   frame_arena_bytes; /* per-frame strings and scratch (default 128 KiB) */
     uint32_t max_nodes;         /* layout nodes per frame (default 4096) */
     uint32_t max_quads;         /* output quads per frame (default 16384) */
+    uint32_t max_vertices;      /* triangle vertices per frame for custom paths (default 8192) */
+    uint32_t max_cmds;          /* draw commands per frame (default 512) */
     uint32_t state_slots;       /* retained per-widget state entries, rounded up to a power of two (default 2048) */
     uint32_t glyph_slots;       /* cached glyph/sprite entries, power of two (default 4096) */
     uint32_t atlas_min;         /* initial atlas edge in pixels (default 512) */
@@ -181,10 +183,40 @@ typedef struct {
 } rui_quad;
 
 typedef struct {
+    float    x, y;            /* physical pixels */
+    float    u, v;            /* texels of the command's texture */
+    uint32_t color;
+} rui_vertex;
+
+typedef enum {
+    RUI_CMD_QUADS,      /* quads[first .. first+count), already clipped on the CPU */
+    RUI_CMD_TRIANGLES,  /* vertices[first .. first+count), three per triangle; scissor to the clip rectangle */
+    RUI_CMD_CALLBACK    /* call fn; the backend flushes, scissors to clip and restores its state afterwards */
+} rui_cmd_kind;
+
+typedef struct rui_draw_cmd rui_draw_cmd;
+typedef void (*rui_backend_fn)(const rui_draw_cmd *cmd, void *user);
+
+struct rui_draw_cmd {
+    uint8_t        kind;              /* rui_cmd_kind */
+    uint64_t       texture;           /* 0: the atlas; otherwise an application texture handle (backend-defined) */
+    uint32_t       tex_w, tex_h;      /* texel size of an application texture */
+    uint32_t       first, count;
+    int32_t        clip_x0, clip_y0, clip_x1, clip_y1; /* physical pixels */
+    float          x, y, w, h;        /* callback: target rectangle, physical pixels */
+    rui_backend_fn fn;
+    void          *user;
+};
+
+typedef struct {
+    const rui_draw_cmd *cmds;         /* draw these in order */
+    uint32_t        cmd_count;
     const rui_quad *quads;
     uint32_t        quad_count;
+    const rui_vertex *vertices;
+    uint32_t        vertex_count;
     /* Atlas: one byte of coverage per texel. Draw it as white with coverage as alpha (the raylib backend uses a
-     * two-line shader; elsewhere expand to luminance-alpha or use a swizzle). */
+     * texture swizzle; elsewhere expand to luminance-alpha). */
     const uint8_t  *atlas_pixels;
     uint32_t        atlas_size;       /* square edge in texels */
     uint32_t        atlas_generation; /* changes when the atlas is resized or cleared: re-upload all of it */
@@ -196,7 +228,7 @@ typedef struct {
 const rui_draw_list *rui_get_draw_list(rui_ctx *ctx); /* valid until the next rui_begin_frame() */
 
 typedef struct {
-    uint32_t nodes, quads, state_used, glyphs_cached;
+    uint32_t nodes, quads, vertices, cmds, state_used, glyphs_cached;
     uint32_t nodes_dropped, quads_dropped, arena_overflows; /* capacity misses this frame */
     uint32_t glyph_rasterized;     /* glyphs or sprites rasterized this frame */
     uint32_t atlas_resets;         /* total since creation */
@@ -290,6 +322,34 @@ void  rui_textf(rui_ctx *ctx, const rui_text_style *style, const char *fmt, ...)
 float rui_measure_text(rui_ctx *ctx, const char *utf8, rui_font_role role, float size); /* logical width */
 
 /* ---------------------------------------------------------------------------------------------------------------- */
+/* Custom painting. rui_custom reserves a box; after layout, `paint` is called with its final rectangle and may use the
+ * rui_draw_* functions (only valid inside a paint callback; logical units, clipped to the box's visible area). The
+ * callback can run more than once per frame and must not change application state. For interaction, put the custom
+ * box inside a box with RUI_BOX_HIT and use rui_interact. */
+
+typedef void (*rui_paint_fn)(rui_ctx *ctx, rui_rect rect, void *user);
+
+void rui_custom(rui_ctx *ctx, rui_size w, rui_size h, rui_paint_fn paint, void *user);
+void rui_draw_rect(rui_ctx *ctx, rui_rect r, float radius, rui_color color);
+void rui_draw_rect_lines(rui_ctx *ctx, rui_rect r, float radius, float width, rui_color color);
+void rui_draw_line(rui_ctx *ctx, float x0, float y0, float x1, float y1, float width, rui_color color);
+/* Anti-aliased polyline through n points (xy pairs). Joints are mitred (bevelled when very sharp). */
+void rui_draw_polyline(rui_ctx *ctx, const float *xy, int n, float width, rui_color color);
+/* Area between a polyline (x increasing) and a horizontal baseline, e.g. under a chart line. */
+void rui_draw_area(rui_ctx *ctx, const float *xy, int n, float baseline, rui_color color);
+/* Anti-aliased convex polygon. */
+void rui_draw_convex(rui_ctx *ctx, const float *xy, int n, rui_color color);
+void rui_draw_text(rui_ctx *ctx, float x, float y, const char *utf8, const rui_text_style *style); /* y: top of line */
+void rui_draw_icon(rui_ctx *ctx, rui_rect r, int icon, rui_color color);
+/* An application texture (handle meaning is the backend's; see rui_rl_texture). src in texels; tint multiplies. */
+void rui_draw_image(rui_ctx *ctx, rui_rect r, uint64_t texture, int tex_w, int tex_h, rui_rect src, rui_color tint);
+/* Raw backend drawing inside r (e.g. raylib calls); fn runs during the backend's draw, in order with the rest. */
+void rui_draw_callback(rui_ctx *ctx, rui_rect r, rui_backend_fn fn, void *user);
+
+/* An application texture as a layout leaf, scaled to the box. */
+void rui_image(rui_ctx *ctx, uint64_t texture, int tex_w, int tex_h, rui_size w, rui_size h);
+
+/* ---------------------------------------------------------------------------------------------------------------- */
 /* Icons and shapes: anti-aliased, rasterized once per pixel size into the atlas.                                  */
 
 typedef enum {
@@ -303,7 +363,13 @@ typedef enum {
     RUI_SHAPE_DOT, RUI_SHAPE_RING, RUI_SHAPE_SQUARE, RUI_SHAPE_DIAMOND, RUI_SHAPE_TRIANGLE, RUI_SHAPE_COUNT
 } rui_shape_kind;
 
-void rui_icon(rui_ctx *ctx, rui_icon_kind icon, float size, rui_color color); /* size 0: theme icon_size */
+void rui_icon(rui_ctx *ctx, int icon, float size, rui_color color); /* size 0: theme icon_size */
+/* Registers an application icon from SVG markup and returns its id (use it wherever an icon is taken), or -1 when
+ * the markup is unusable or the store is full. Supported: viewBox; path (all commands, absolute and relative), rect
+ * (rx), circle, ellipse, line, polyline, polygon; fill, stroke and stroke-width attributes on the root or elements.
+ * Unfilled shapes are stroked with round caps and joins; stroke_width (viewBox units) applies when the markup gives
+ * none. Up to 128 icons per context; geometry is copied, the string can be freed. */
+int  rui_icon_svg(rui_ctx *ctx, const char *svg, float stroke_width);
 void rui_shape(rui_ctx *ctx, rui_shape_kind shape, float size, rui_color color);
 
 /* ---------------------------------------------------------------------------------------------------------------- */

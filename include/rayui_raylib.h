@@ -37,6 +37,9 @@ typedef struct {
 
 typedef void (*rui_build_fn)(rui_ctx *ctx, void *user);
 
+/* Handle for rui_draw_image / rui_image from a raylib Texture2D: rui_rl_texture(tex.id). */
+static inline uint64_t rui_rl_texture(unsigned int raylib_texture_id) { return (uint64_t)raylib_texture_id; }
+
 bool rui_window_open(rui_ctx *ctx, const rui_window_desc *desc);
 void rui_window_close(rui_ctx *ctx);     /* NULL-safe; frees the window, GL context and textures */
 bool rui_window_is_open(void);
