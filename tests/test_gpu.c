@@ -10,6 +10,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* GLFW (inside raylib) marks a window this way when its title-bar close button is pressed */
+typedef struct GLFWwindow GLFWwindow;
+GLFWwindow *glfwGetCurrentContext(void);
+void glfwSetWindowShouldClose(GLFWwindow *window, int value);
+
 int t_checks, t_failed;
 static sample_state S;
 static void build(rui_ctx *ctx, void *u) { (void)u; sample_ui(ctx, &S); }
@@ -89,6 +94,22 @@ int main(void) {
     for (int i = 0; i < 3; i++) { rui_window_wake(); rui_window_step(ctx, build_text, NULL); } /* hidden windows wait without timeouts */
     rui_window_set_visible(true);
     compare(ctx, build_text, "hidden_then_shown");
+    rui_window_close(ctx);
+
+    /* a tray application: starts hidden, and the close button hides instead of ending the loop */
+    d.flags |= RUI_WIN_START_HIDDEN | RUI_WIN_HIDE_ON_CLOSE;
+    CHECK(rui_window_open(ctx, &d));
+    for (int i = 0; i < 3; i++) { rui_window_wake(); CHECK(rui_window_step(ctx, build, NULL)); }
+    CHECKF(rui_window_get_stats().frames_drawn >= 1 && !rui_window_is_visible(), "drawn %d, visible %d",
+           (int)rui_window_get_stats().frames_drawn, rui_window_is_visible());
+    rui_window_set_visible(true);
+    rui_window_wake();
+    CHECK(rui_window_step(ctx, build, NULL) && rui_window_is_visible());
+    glfwSetWindowShouldClose(glfwGetCurrentContext(), 1);
+    rui_window_wake();
+    CHECKF(rui_window_step(ctx, build, NULL) && !rui_window_is_visible(), "close button ended the loop or left it shown");
+    rui_window_request_close();
+    CHECK(!rui_window_step(ctx, build, NULL));
     rui_window_close(ctx);
     rui_destroy(ctx);
     printf("%d checks, %d failed\n", t_checks, t_failed);

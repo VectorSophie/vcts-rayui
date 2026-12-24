@@ -426,7 +426,11 @@ bool rui_window_step(rui_ctx *ctx, rui_build_fn build, void *user) {
     } else {
         glfwPollEvents();
     }
-    if (glfwWindowShouldClose(W.win)) { W.close_requested = true; glfwSetWindowShouldClose(W.win, GLFW_FALSE); }
+    if (glfwWindowShouldClose(W.win)) {
+        glfwSetWindowShouldClose(W.win, GLFW_FALSE);
+        if (W.flags & RUI_WIN_HIDE_ON_CLOSE) rui_window_set_visible(false);
+        else W.close_requested = true;
+    }
     if (W.close_requested) return false;
 
     bool timer = W.deadline >= 0 && now() >= W.deadline;
@@ -449,7 +453,7 @@ bool rui_window_step(rui_ctx *ctx, rui_build_fn build, void *user) {
         W.visible = true;
         build_and_draw(ctx, build, user);
         W.visible = false;
-        rui_window_set_visible(true);
+        if (!(W.flags & RUI_WIN_START_HIDDEN)) rui_window_set_visible(true);
         W.need_frame = true;
         W.last_frame = 0;
     } else {

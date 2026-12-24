@@ -24,7 +24,9 @@ enum {
     RUI_WIN_PLACE_CURSOR = 1 << 3, /* centre on the monitor under the pointer (default: primary monitor) */
     RUI_WIN_PLACE_ANCHOR = 1 << 4, /* next to `anchor` (screen coordinates, e.g. a tray icon) */
     RUI_WIN_HIDE_ON_BLUR = 1 << 5, /* flyout behaviour: hide when focus leaves the window */
-    RUI_WIN_NO_VSYNC     = 1 << 6
+    RUI_WIN_NO_VSYNC     = 1 << 6,
+    RUI_WIN_START_HIDDEN = 1 << 7, /* stay hidden after the first (hidden) frame: tray applications */
+    RUI_WIN_HIDE_ON_CLOSE = 1 << 8 /* the title-bar close button hides the window; rui_window_request_close still ends */
 };
 
 typedef struct {

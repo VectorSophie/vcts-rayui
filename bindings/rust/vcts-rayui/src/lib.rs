@@ -683,6 +683,10 @@ pub mod window_flags {
     pub const PLACE_CURSOR: u32 = super::sys::RUI_WIN_PLACE_CURSOR;
     pub const HIDE_ON_BLUR: u32 = super::sys::RUI_WIN_HIDE_ON_BLUR;
     pub const NO_VSYNC: u32 = super::sys::RUI_WIN_NO_VSYNC;
+    /// Stays hidden after the first frame (drawn hidden): an application that starts in the tray.
+    pub const START_HIDDEN: u32 = super::sys::RUI_WIN_START_HIDDEN;
+    /// The title-bar close button hides the window instead of ending the loop; [`super::request_close`] still ends it.
+    pub const HIDE_ON_CLOSE: u32 = super::sys::RUI_WIN_HIDE_ON_CLOSE;
 }
 
 #[derive(Clone, Debug)]
