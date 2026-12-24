@@ -45,7 +45,9 @@ typedef enum {
     RUI_TRAY_SECONDARY,  /* middle click (Linux) */
     RUI_TRAY_MENU,       /* menu item chosen: item_id */
     RUI_TRAY_HOST_LOST,  /* the tray host went away; the icon is re-added when it returns */
-    RUI_TRAY_HOST_BACK
+    RUI_TRAY_HOST_BACK,
+    RUI_TRAY_SESSION_END /* Windows: the session is ending, or an installer's Restart Manager asks the application to
+                          * close (WM_ENDSESSION, or WM_CLOSE from outside). Quit, then destroy the tray. */
 } rui_tray_event_type;
 
 typedef struct {

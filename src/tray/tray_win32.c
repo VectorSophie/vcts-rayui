@@ -32,6 +32,7 @@ struct rui_tray {
     int              retries;
     bool             added;          /* tray thread only */
     volatile LONG    host_present;   /* read from any thread */
+    volatile LONG    closing;        /* rui_tray_destroy posted WM_CLOSE */
     /* shared, under cs */
     rui_tray_event   queue[QUEUE_CAP];
     int              qhead, qcount;
@@ -237,7 +238,18 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     }
-    case WM_CLOSE: DestroyWindow(hwnd); return 0;
+    case WM_QUERYENDSESSION: return TRUE;
+    case WM_ENDSESSION: /* wParam TRUE: the session ends, or Restart Manager closes the application */
+    case WM_CLOSE:
+        if (msg == WM_CLOSE && InterlockedCompareExchange(&t->closing, 0, 0)) { DestroyWindow(hwnd); return 0; }
+        if (msg == WM_CLOSE || wp) {
+            /* asked from outside: the application decides to quit and destroys the tray itself */
+            rui_tray_event ev;
+            memset(&ev, 0, sizeof ev);
+            ev.type = RUI_TRAY_SESSION_END;
+            push_event(t, ev);
+        }
+        return 0;
     case WM_DESTROY: {
         NOTIFYICONDATAW nid;
         memset(&nid, 0, sizeof nid);
@@ -311,6 +323,7 @@ rui_tray *rui_tray_create(const rui_tray_desc *d) {
 void rui_tray_destroy(rui_tray *t) {
     if (!t) return;
     if (t->thread) {
+        InterlockedExchange(&t->closing, 1);
         if (t->hwnd) PostMessageW(t->hwnd, WM_CLOSE, 0, 0);
         else PostThreadMessageW(t->thread_id, WM_QUIT, 0, 0);
         WaitForSingleObject(t->thread, INFINITE);

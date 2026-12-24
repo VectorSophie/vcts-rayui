@@ -1418,6 +1418,8 @@ pub enum TrayEvent {
     Menu(i32),
     HostLost,
     HostBack,
+    /// Windows: the session is ending, or an installer asks the application to close. Quit, then drop the tray.
+    SessionEnd,
 }
 
 /// A notification-area icon with a menu. Events are queued by the tray thread; [`Tray::poll`] drains them, and
@@ -1479,6 +1481,7 @@ impl Tray {
                 sys::RUI_TRAY_MENU => return Some(TrayEvent::Menu(e.item_id)),
                 sys::RUI_TRAY_HOST_LOST => return Some(TrayEvent::HostLost),
                 sys::RUI_TRAY_HOST_BACK => return Some(TrayEvent::HostBack),
+                sys::RUI_TRAY_SESSION_END => return Some(TrayEvent::SessionEnd),
                 _ => continue,
             }
         }

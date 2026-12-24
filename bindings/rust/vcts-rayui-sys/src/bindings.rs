@@ -1140,6 +1140,7 @@ pub const RUI_TRAY_SECONDARY: rui_tray_event_type = 2;
 pub const RUI_TRAY_MENU: rui_tray_event_type = 3;
 pub const RUI_TRAY_HOST_LOST: rui_tray_event_type = 4;
 pub const RUI_TRAY_HOST_BACK: rui_tray_event_type = 5;
+pub const RUI_TRAY_SESSION_END: rui_tray_event_type = 6;
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of rui_tray_event"][::core::mem::size_of::<rui_tray_event>() - 32usize];
