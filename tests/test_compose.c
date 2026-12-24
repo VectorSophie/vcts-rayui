@@ -72,7 +72,7 @@ static void build_buttons(rui_ctx *c, void *u) {
 static void test_styles(void) {
     rui_ctx *c = mk();
     settle(c, build_buttons, NULL);
-    rui_rect g, s, p, a;
+    rui_rect g = { 0 }, s = { 0 }, p = { 0 }, a = { 0 };
     CHECK(rui_get_rect(c, rui_id_str(c, "global"), &g) && rui_get_rect(c, rui_id_str(c, "scoped"), &s) &&
           rui_get_rect(c, rui_id_str(c, "percall"), &p) && rui_get_rect(c, rui_id_str(c, "after"), &a));
     CHECK(s.h == 40 && p.h == 40 && g.h == a.h && g.h != 40);
@@ -282,7 +282,7 @@ static void test_tables(void) {
     settle(c, build_table, &s);
     CHECK(s.sort_col == 1 && s.desc);
     /* resize the first column by dragging its grip 50 units */
-    rui_rect gr, before, after;
+    rui_rect gr = { 0 }, before = { 0 }, after = { 0 };
     CHECK(rui_get_rect(c, grip, &gr) && rui_get_rect(c, sess_h, &before));
     rui_input_mouse_move(c, gr.x + 2, gr.y + 5);
     rui_input_mouse_button(c, RUI_MOUSE_LEFT, true);

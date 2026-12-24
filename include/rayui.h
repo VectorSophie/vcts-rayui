@@ -37,8 +37,8 @@ typedef int32_t rui_font;         /* font handle; 0 (RUI_NO_FONT) means "none / 
 typedef struct { float x, y, w, h; } rui_rect;
 typedef struct { uint8_t r, g, b, a; } rui_color;
 
-#define RUI_RGB(hex)       ((rui_color){ (uint8_t)((hex) >> 16), (uint8_t)((hex) >> 8), (uint8_t)(hex), 255 })
-#define RUI_RGBA(hex, a_)  ((rui_color){ (uint8_t)((hex) >> 16), (uint8_t)((hex) >> 8), (uint8_t)(hex), (uint8_t)(a_) })
+#define RUI_RGB(hex)       ((rui_color){ (uint8_t)(((hex) >> 16) & 0xFF), (uint8_t)(((hex) >> 8) & 0xFF), (uint8_t)((hex) & 0xFF), 255 })
+#define RUI_RGBA(hex, a_)  ((rui_color){ (uint8_t)(((hex) >> 16) & 0xFF), (uint8_t)(((hex) >> 8) & 0xFF), (uint8_t)((hex) & 0xFF), (uint8_t)((a_) & 0xFF) })
 
 /* ---------------------------------------------------------------------------------------------------------------- */
 /* Lifetime                                                                                                         */

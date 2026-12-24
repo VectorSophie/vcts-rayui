@@ -85,7 +85,7 @@ static HICON icon_from_rgba(const uint8_t *rgba, int w, int h) {
         d[i * 4 + 0] = rgba[i * 4 + 2]; d[i * 4 + 1] = rgba[i * 4 + 1];
         d[i * 4 + 2] = rgba[i * 4 + 0]; d[i * 4 + 3] = rgba[i * 4 + 3];
     }
-    static const uint8_t zeros[256 * 256 / 8];
+    static const uint8_t zeros[256 * 256 / 8] = { 0 };
     HBITMAP mask = CreateBitmap(w, h, 1, 1, zeros); /* defined contents; the alpha channel decides visibility */
     ICONINFO ii = { TRUE, 0, 0, mask, color };
     HICON icon = CreateIconIndirect(&ii);
