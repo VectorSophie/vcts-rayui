@@ -8,6 +8,16 @@ fn main() {
     let tray = env::var_os("CARGO_FEATURE_TRAY").is_some();
     let target = env::var("CARGO_CFG_TARGET_OS").unwrap();
     let onoff = |b: bool| if b { "ON" } else { "OFF" };
+    // MSVC: build the C code against the same C runtime as the Rust code (+crt-static means /MT), also inside the
+    // fetched raylib and HarfBuzz projects (CMP0091), or the final link mixes MSVCRT and LIBCMT and fails.
+    let msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    let crt_static =
+        env::var("CARGO_CFG_TARGET_FEATURE").is_ok_and(|f| f.split(',').any(|f| f == "crt-static"));
+    let runtime = if crt_static {
+        "MultiThreaded"
+    } else {
+        "MultiThreadedDLL"
+    };
 
     let mut cfg = cmake::Config::new(&root);
     cfg.define("RAYUI_BACKEND_RAYLIB", onoff(window))
@@ -16,6 +26,10 @@ fn main() {
         .define("RAYUI_TESTS", "OFF")
         .define("RAYUI_FETCH_FONTS", "OFF")
         .profile("Release");
+    if msvc {
+        cfg.define("CMAKE_POLICY_DEFAULT_CMP0091", "NEW")
+            .define("CMAKE_MSVC_RUNTIME_LIBRARY", runtime);
+    }
     // offline builds: point the pinned dependencies at local checkouts of the same tags
     for (var, def) in [
         ("RAYUI_HARFBUZZ_DIR", "FETCHCONTENT_SOURCE_DIR_HARFBUZZ"),
@@ -34,8 +48,12 @@ fn main() {
     });
     let out = cfg.build();
     if tray {
-        cmake::Config::new(&root)
-            .define("RAYUI_BACKEND_RAYLIB", onoff(window))
+        let mut t = cmake::Config::new(&root);
+        if msvc {
+            t.define("CMAKE_POLICY_DEFAULT_CMP0091", "NEW")
+                .define("CMAKE_MSVC_RUNTIME_LIBRARY", runtime);
+        }
+        t.define("RAYUI_BACKEND_RAYLIB", onoff(window))
             .define("RAYUI_TRAY", "ON")
             .define("RAYUI_EXAMPLES", "OFF")
             .define("RAYUI_TESTS", "OFF")
