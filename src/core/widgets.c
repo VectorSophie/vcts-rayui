@@ -211,7 +211,7 @@ bool rui_segmented(rui_ctx *ctx, const char *id_label, const char *const *labels
         sb.flags = RUI_BOX_HIT;
         rui_box_begin(ctx, sid, &sb);
         rui_node *nd = open_node(ctx);
-        if (nd) { nd->role = RUI_ROLE_BUTTON; nd->label = labels[i]; nd->checked = on; }
+        if (nd) { nd->role = RUI_ROLE_BUTTON; nd->label = display_copy(ctx, labels[i], strlen(labels[i])); nd->checked = on; }
         rui_style ts = *ss;
         if (on) ts.font_role = RUI_F_STRONG;
         text_st(ctx, labels[i], &ts, col.fg, rui_fit(), RUI_TEXT_CLIP, RUI_ALIGN_CENTER);

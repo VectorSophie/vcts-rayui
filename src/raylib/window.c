@@ -47,6 +47,7 @@ static struct {
     rui_ctx     *ctx;
     GLFWwindow  *win;
     bool         open, visible, close_requested, focused;
+    bool         building;          /* inside a build callback: closing now would end GLFW under it */
     unsigned     flags;
     float        scale;
     int          lw, lh;            /* logical size */
@@ -300,14 +301,23 @@ bool rui_window_open(rui_ctx *ctx, const rui_window_desc *d) {
 void rui_window_set_visible(bool visible) {
     if (!W.open || visible == W.visible) return;
     W.visible = visible;
-    if (visible) { glfwShowWindow(W.win); glfwFocusWindow(W.win); if (W.ctx) rui_invalidate(W.ctx); }
+    if (visible) {
+        glfwShowWindow(W.win);
+        if (glfwGetWindowAttrib(W.win, GLFW_ICONIFIED)) glfwRestoreWindow(W.win);
+        glfwFocusWindow(W.win);
+        if (W.ctx) rui_invalidate(W.ctx);
+    }
     else glfwHideWindow(W.win);
     W.need_frame = true;
 }
 
 bool rui_window_is_visible(void) { return W.open && W.visible; }
 bool rui_window_is_open(void) { return W.open; }
-void rui_window_focus(void) { if (W.open) glfwFocusWindow(W.win); }
+void rui_window_focus(void) {
+    if (!W.open) return;
+    if (glfwGetWindowAttrib(W.win, GLFW_ICONIFIED)) glfwRestoreWindow(W.win); /* focusing alone shows nothing */
+    glfwFocusWindow(W.win);
+}
 void rui_window_set_title(const char *s) { if (W.open && s) glfwSetWindowTitle(W.win, s); }
 void rui_window_request_close(void) { W.close_requested = true; rui_window_wake(); }
 float rui_window_scale(void) { return W.scale; }
@@ -330,7 +340,7 @@ void rui_window_wake(void) {
 }
 
 bool rui_window_screenshot(rui_ctx *ctx, rui_build_fn build, void *user, const char *path) {
-    if (!W.open || !ctx || !path || !*path) return false;
+    if (!W.open || !ctx || ctx != W.ctx || W.building || !path || !*path) return false;
     snprintf(W.shot_path, sizeof W.shot_path, "%s", path);
     rui_invalidate(ctx);
     glfwPollEvents();
@@ -345,8 +355,8 @@ bool rui_window_screenshot(rui_ctx *ctx, rui_build_fn build, void *user, const c
 }
 
 void rui_window_close(rui_ctx *ctx) {
-    (void)ctx;
-    if (!W.open) return;
+    if (!W.open || ctx != W.ctx) return; /* only the context that opened the window closes it */
+    if (W.building) { W.close_requested = true; return; } /* ends the loop after this frame */
     wake_lock();
     ATOMIC_SET(&W.open_flag, 0);
     wake_unlock();
@@ -376,7 +386,9 @@ static void build_and_draw(rui_ctx *ctx, rui_build_fn build, void *user) {
     int pass = 0;
     do {
         rui_begin_frame(ctx, (float)W.lw, (float)W.lh, W.scale, now());
+        W.building = true;
         if (build) build(ctx, user);
+        W.building = false;
         r = rui_end_frame(ctx);
         changed |= r.changed;
         W.stats.frames_built++;
@@ -412,7 +424,7 @@ static void build_and_draw(rui_ctx *ctx, rui_build_fn build, void *user) {
 }
 
 bool rui_window_step(rui_ctx *ctx, rui_build_fn build, void *user) {
-    if (!W.open) return false;
+    if (!W.open || ctx != W.ctx || W.building) return false;
     if (!W.need_frame && !ATOMIC_GET(&W.woken) && !rui_input_pending(ctx)) {
         W.stats.waits++;
         bool idle = !W.visible || IsWindowMinimized() || W.deadline < 0;

@@ -38,7 +38,8 @@ struct rui_tray {
     int              qhead, qcount;
     wchar_t         *tooltip;
     HICON            icon;
-    HICON            retired_icon;   /* replaced icon, destroyed by the tray thread once the shell has the new one */
+    HICON            retired[8];     /* replaced icons: only the tray thread destroys them, after its shell call, */
+    int              retired_n;      /* since a NOTIFYICONDATA it copied earlier may still name one */
     item            *items; int item_count;
     unsigned         pending;
     struct { wchar_t *title, *body; } notes[NOTE_CAP];
@@ -176,10 +177,12 @@ static void apply_pending(rui_tray *t) {
     LeaveCriticalSection(&t->cs);
     if ((pend & (P_TOOLTIP | P_ICON)) && t->added) Shell_NotifyIconW(NIM_MODIFY, &nid);
     EnterCriticalSection(&t->cs);
-    HICON retired = t->retired_icon;
-    t->retired_icon = NULL;
+    HICON retired[8];
+    int rn = t->retired_n;
+    memcpy(retired, t->retired, sizeof retired);
+    t->retired_n = 0;
     LeaveCriticalSection(&t->cs);
-    if (retired) DestroyIcon(retired);
+    for (int i = 0; i < rn; i++) DestroyIcon(retired[i]);
     for (int i = 0; i < nn; i++) {
         NOTIFYICONDATAW b = nid;
         b.uFlags = NIF_INFO;
@@ -332,7 +335,7 @@ void rui_tray_destroy(rui_tray *t) {
     if (t->ready) CloseHandle(t->ready);
     if (t->have_event) CloseHandle(t->have_event);
     if (t->icon) DestroyIcon(t->icon);
-    if (t->retired_icon) DestroyIcon(t->retired_icon);
+    for (int i = 0; i < t->retired_n; i++) DestroyIcon(t->retired[i]);
     for (int i = 0; i < t->note_count; i++) { free(t->notes[i].title); free(t->notes[i].body); }
     free(t->tooltip);
     free_items(t->items, t->item_count);
@@ -379,11 +382,10 @@ bool rui_tray_set_icon(rui_tray *t, const uint8_t *rgba, int w, int h) {
     HICON icon = icon_from_rgba(rgba, w, h);
     if (!icon) return false;
     EnterCriticalSection(&t->cs);
-    HICON stale = t->retired_icon;   /* an earlier replacement the thread has not retired yet */
-    t->retired_icon = t->icon;       /* the thread may hold this handle in a copied NOTIFYICONDATA right now */
-    t->icon = icon; t->pending |= P_ICON;
+    bool room = t->retired_n < 8; /* the thread hasn't caught up with 8 changes: refuse this one */
+    if (room) { t->retired[t->retired_n++] = t->icon; t->icon = icon; t->pending |= P_ICON; }
     LeaveCriticalSection(&t->cs);
-    if (stale) DestroyIcon(stale);
+    if (!room) { DestroyIcon(icon); return false; }
     return post_update(t);
 }
 

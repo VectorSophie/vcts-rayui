@@ -256,7 +256,13 @@ bool rui_table_begin(rui_ctx *ctx, const char *id_label, const rui_table_opts *o
             cell.flags = col->sortable ? RUI_BOX_HIT : 0;
             rui_box_begin(ctx, cid, &cell);
             rui_node *hn = parent_node(ctx);
-            if (hn) { hn->role = RUI_ROLE_TEXT; hn->label = col->title ? col->title : ""; }
+            if (hn) {
+                /* the semantics outlive the caller's string: copy it into the frame arena, as other labels are */
+                const char *t = col->title ? col->title : "";
+                const char *copy = rui__arena_strdup(&ctx->arena[ctx->cur], t, strlen(t));
+                hn->role = RUI_ROLE_TEXT;
+                hn->label = copy ? copy : "";
+            }
             text_st(ctx, col->title ? col->title : "", hs, cc.fg, rui_fit(), RUI_TEXT_ELIDE);
             if (col->tooltip) rui_tooltip(ctx, col->tooltip);
             if (sorted) rui_icon(ctx, opts->sort_desc && *opts->sort_desc ? RUI_ICON_CHEVRON_DOWN : RUI_ICON_CHEVRON_RIGHT, 10, cc.fg);

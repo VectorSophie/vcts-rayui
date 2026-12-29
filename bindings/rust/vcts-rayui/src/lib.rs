@@ -338,8 +338,10 @@ pub struct Ui {
 impl Drop for Ui {
     fn drop(&mut self) {
         unsafe {
+            #[cfg(feature = "window")]
             if self.window {
                 sys::rui_window_close(self.ctx.as_ptr());
+                ui_thread::clear();
             }
             sys::rui_destroy(self.ctx.as_ptr());
         }
@@ -504,6 +506,7 @@ impl Ui {
 
     /* ---- window ---- */
 
+    #[cfg(feature = "window")]
     pub fn open_window(&mut self, desc: &WindowDesc) -> Result<(), Error> {
         if unsafe { sys::rui_window_is_open() } {
             return Err(Error::WindowOpen);
@@ -522,18 +525,23 @@ impl Ui {
             return Err(Error::NoWindow);
         }
         self.window = true;
+        ui_thread::set();
         Ok(())
     }
+    #[cfg(feature = "window")]
     pub fn close_window(&mut self) {
         if self.window {
             unsafe { sys::rui_window_close(self.raw()) };
             self.window = false;
+            ui_thread::clear();
         }
     }
+    #[cfg(feature = "window")]
     pub fn window_open(&self) -> bool {
         self.window && unsafe { sys::rui_window_is_open() }
     }
 
+    #[cfg(feature = "window")]
     /// Runs the window until it is closed, building frames only when something changed.
     pub fn run(&mut self, build: impl FnMut(&mut Frame<'_>)) {
         let mut b = build;
@@ -541,7 +549,13 @@ impl Ui {
             sys::rui_window_run(ctx, f, u);
             true
         });
+        // `rui_window_run` closes the window when its loop ends.
+        if self.window {
+            self.window = false;
+            ui_thread::clear();
+        }
     }
+    #[cfg(feature = "window")]
     /// Waits for the next event or timer, builds and draws one frame if needed. False when the window closed.
     pub fn step(&mut self, build: impl FnMut(&mut Frame<'_>)) -> bool {
         let mut b = build;
@@ -549,6 +563,7 @@ impl Ui {
             sys::rui_window_step(ctx, f, u)
         })
     }
+    #[cfg(feature = "window")]
     /// Builds and draws one frame immediately and writes the back buffer to a PNG.
     pub fn screenshot(&mut self, path: &str, build: impl FnMut(&mut Frame<'_>)) -> bool {
         let Ok(p) = CString::new(path) else {
@@ -560,6 +575,7 @@ impl Ui {
         })
     }
 
+    #[cfg(feature = "window")]
     fn drive(
         &mut self,
         build: &mut dyn FnMut(&mut Frame<'_>),
@@ -576,10 +592,12 @@ impl Ui {
                 return;
             }
             let ui = &mut *t.ui;
-            ui.arena.reset();
-            ui.paints.clear();
-            ui.keep.clear();
+            // Dropping last frame's closures runs user code too: inside the catch,
+            // so no panic unwinds into C.
             let r = catch_unwind(AssertUnwindSafe(|| {
+                ui.arena.reset();
+                ui.paints.clear();
+                ui.keep.clear();
                 let mut f = Frame { ui };
                 (t.build)(&mut f);
             }));
@@ -587,6 +605,10 @@ impl Ui {
                 t.panic = Some(p);
                 sys::rui_window_request_close();
             }
+        }
+        // Only the Ui that opened the window may drive it.
+        if !self.window_open() {
+            return false;
         }
         let ctx = self.raw();
         let mut t = Tramp {
@@ -649,35 +671,76 @@ impl Ui {
     }
 }
 
+/// The thread that opened the window. The window functions below touch state the window loop owns, so they must
+/// run on that thread; from another thread they panic instead of racing it. Use [`wake`] from other threads.
+#[cfg(feature = "window")]
+mod ui_thread {
+    use std::sync::Mutex;
+    use std::thread::ThreadId;
+    static OWNER: Mutex<Option<ThreadId>> = Mutex::new(None);
+    fn owner() -> std::sync::MutexGuard<'static, Option<ThreadId>> {
+        OWNER.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    pub fn set() {
+        *owner() = Some(std::thread::current().id());
+    }
+    pub fn clear() {
+        *owner() = None;
+    }
+    pub fn check(what: &str) {
+        if let Some(t) = *owner() {
+            assert!(
+                t == std::thread::current().id(),
+                "vcts-rayui: {what} must be called on the thread that opened the window; use wake() from others"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "window")]
 /// Counters of the window loop: sleeps, frames built and drawn, atlas uploads, and the last frame's build and draw
 /// (GPU submission and swap) times.
 pub fn window_stats() -> sys::rui_window_stats {
+    ui_thread::check("window_stats");
     unsafe { sys::rui_window_get_stats() }
 }
 
+#[cfg(feature = "window")]
 /// Makes the window build a frame soon. Safe from any thread.
 pub fn wake() {
     unsafe { sys::rui_window_wake() }
 }
+#[cfg(feature = "window")]
 /// Asks the running window to close.
 pub fn request_close() {
+    ui_thread::check("request_close");
     unsafe { sys::rui_window_request_close() }
 }
+#[cfg(feature = "window")]
 pub fn set_window_visible(v: bool) {
+    ui_thread::check("set_window_visible");
     unsafe { sys::rui_window_set_visible(v) }
 }
+#[cfg(feature = "window")]
 pub fn window_visible() -> bool {
+    ui_thread::check("window_visible");
     unsafe { sys::rui_window_is_visible() }
 }
+#[cfg(feature = "window")]
+/// Brings the window to the front, restoring it if it was minimized.
 pub fn focus_window() {
+    ui_thread::check("focus_window");
     unsafe { sys::rui_window_focus() }
 }
+#[cfg(feature = "window")]
 pub fn set_window_title(t: &str) {
+    ui_thread::check("set_window_title");
     if let Ok(c) = CString::new(t) {
         unsafe { sys::rui_window_set_title(c.as_ptr()) }
     }
 }
 
+#[cfg(feature = "window")]
 pub mod window_flags {
     pub const RESIZABLE: u32 = super::sys::RUI_WIN_RESIZABLE;
     pub const PLACE_CURSOR: u32 = super::sys::RUI_WIN_PLACE_CURSOR;
@@ -689,6 +752,7 @@ pub mod window_flags {
     pub const HIDE_ON_CLOSE: u32 = super::sys::RUI_WIN_HIDE_ON_CLOSE;
 }
 
+#[cfg(feature = "window")]
 #[derive(Clone, Debug)]
 pub struct WindowDesc {
     pub title: String,
@@ -699,6 +763,7 @@ pub struct WindowDesc {
     pub flags: u32,
     pub anchor: Rect,
 }
+#[cfg(feature = "window")]
 impl Default for WindowDesc {
     fn default() -> Self {
         WindowDesc {
@@ -1440,10 +1505,18 @@ impl Tray {
         h: i32,
         items: &[TrayItem],
     ) -> Option<Tray> {
+        #[cfg(feature = "window")]
         unsafe extern "C" fn wake_cb(_u: *mut c_void) {
             sys::rui_window_wake();
         }
-        if icon.len() < (w.max(0) * h.max(0) * 4) as usize {
+        #[cfg(feature = "window")]
+        let wake: Option<unsafe extern "C" fn(*mut c_void)> = Some(wake_cb);
+        #[cfg(not(feature = "window"))]
+        let wake: Option<unsafe extern "C" fn(*mut c_void)> = None;
+        let need = (w.max(0) as usize)
+            .checked_mul(h.max(0) as usize)
+            .and_then(|n| n.checked_mul(4))?;
+        if icon.len() < need {
             return None;
         }
         let app = CString::new(app_id).ok()?;
@@ -1457,7 +1530,7 @@ impl Tray {
             icon_h: h,
             items: citems.as_ptr(),
             item_count: citems.len() as c_int,
-            wake: Some(wake_cb),
+            wake,
             wake_user: core::ptr::null_mut(),
         };
         let t = unsafe { sys::rui_tray_create(&d) }; // copies everything
@@ -1472,10 +1545,9 @@ impl Tray {
             }
             match e.type_ {
                 sys::RUI_TRAY_ACTIVATE => {
-                    return Some(TrayEvent::Activate {
-                        x: e.icon_x,
-                        y: e.icon_y,
-                    })
+                    // Where the icon is, or where the click was when the host doesn't say.
+                    let (x, y) = if e.icon_w > 0 { (e.icon_x, e.icon_y) } else { (e.x, e.y) };
+                    return Some(TrayEvent::Activate { x, y })
                 }
                 sys::RUI_TRAY_SECONDARY => return Some(TrayEvent::Secondary),
                 sys::RUI_TRAY_MENU => return Some(TrayEvent::Menu(e.item_id)),

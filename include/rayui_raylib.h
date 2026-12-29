@@ -43,7 +43,9 @@ typedef void (*rui_build_fn)(rui_ctx *ctx, void *user);
 static inline uint64_t rui_rl_texture(unsigned int raylib_texture_id) { return (uint64_t)raylib_texture_id; }
 
 bool rui_window_open(rui_ctx *ctx, const rui_window_desc *desc);
-void rui_window_close(rui_ctx *ctx);     /* NULL-safe; frees the window, GL context and textures */
+void rui_window_close(rui_ctx *ctx);     /* frees the window, GL context and textures; a no-op for any context but
+                                            * the one that opened it (NULL included); inside a build it ends the
+                                            * loop after the frame instead */
 bool rui_window_is_open(void);
 
 /* One iteration: sleep until something needs a frame, build until layout settles, draw if anything changed.
