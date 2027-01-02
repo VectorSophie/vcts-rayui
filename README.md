@@ -177,6 +177,7 @@ Linux, 4 vCPU Xeon, Mesa llvmpipe (software GL) under Xvfb; release build. Metho
 - [Performance](docs/performance.md) and [Platforms](docs/platforms.md)
 - [Research records](docs/research.md): references and the alternatives considered
 - [Third-party notices](THIRD_PARTY_NOTICES.md), [Changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md): build, checks, pull requests
 
 ## Licence
 
