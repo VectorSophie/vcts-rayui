@@ -54,6 +54,9 @@ The `ci` workflow (`.github/workflows/ci.yml`) runs on every push and pull reque
 - `mingw-cross`: the MinGW cross build with warnings as errors.
 - `rust`: `cargo test`, `cargo clippy -D warnings` and `cargo fmt --check` in `bindings/rust`.
 
+`workflow-lint` (`.github/workflows/workflow-lint.yml`: actionlint and zizmor) runs on pull requests and pushes that
+touch `.github/workflows` or `.github/actions`, and must pass.
+
 The conventions the checks do not catch (zero allocations per frame, styles instead of constants, a test for every
 defect) are in [CLAUDE.md](CLAUDE.md#conventions).
 
