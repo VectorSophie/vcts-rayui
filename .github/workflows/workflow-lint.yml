@@ -1,0 +1,28 @@
+# Source: vcts-infra security/actions-hardening (MIT). Copy to .github/workflows/workflow-lint.yml
+name: workflow-lint
+on:
+  push:
+    paths: ['.github/workflows/**', '.github/actions/**']
+  pull_request:
+    paths: ['.github/workflows/**', '.github/actions/**']
+permissions: {}
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Both tools run from images pinned by digest; no tokens are passed to them.
+      - name: actionlint
+        run: >
+          docker run --rm -v "$PWD:/repo" --workdir /repo
+          rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+      - name: zizmor
+        run: >
+          docker run --rm -v "$PWD:/repo:ro" --workdir /repo
+          ghcr.io/zizmorcore/zizmor@sha256:7f345fd799c6c70a228d2e32e36cd5cf679fd622bc4431bc9cd8a8c02cda27c3
+          --offline --min-severity medium .github/workflows
