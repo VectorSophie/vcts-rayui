@@ -1546,8 +1546,12 @@ impl Tray {
             match e.type_ {
                 sys::RUI_TRAY_ACTIVATE => {
                     // Where the icon is, or where the click was when the host doesn't say.
-                    let (x, y) = if e.icon_w > 0 { (e.icon_x, e.icon_y) } else { (e.x, e.y) };
-                    return Some(TrayEvent::Activate { x, y })
+                    let (x, y) = if e.icon_w > 0 {
+                        (e.icon_x, e.icon_y)
+                    } else {
+                        (e.x, e.y)
+                    };
+                    return Some(TrayEvent::Activate { x, y });
                 }
                 sys::RUI_TRAY_SECONDARY => return Some(TrayEvent::Secondary),
                 sys::RUI_TRAY_MENU => return Some(TrayEvent::Menu(e.item_id)),
