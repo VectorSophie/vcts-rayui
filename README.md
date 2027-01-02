@@ -11,8 +11,8 @@ custom drawing sits next to the built-in widgets.
 ![The same widgets with the library defaults and with an application's own styles](docs/images/looks.png)
 
 The left panel uses the default styles; the right one is the same code inside a scope that replaces every style it
-uses (`examples/looks.c`). [A3V's desktop dashboard](https://github.com/VectorSophie/A3V) (branch
-`claude/native-desktop`, `crates/desktop`) is the first application built on it.
+uses (`examples/looks.c`). [A3V's desktop dashboard](https://github.com/VectorSophie/A3V) (`crates/desktop`) is the first
+application built on it.
 
 ## Contents
 
