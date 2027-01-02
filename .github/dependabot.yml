@@ -1,0 +1,13 @@
+# Keeps SHA-pinned actions current: Dependabot updates the SHA and the "# vX.Y.Z" comment together.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    # A release has to be a week old before it is proposed: time for a compromised one to be noticed
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']
