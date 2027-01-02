@@ -4,7 +4,7 @@
 
 Requirements, Linux packages and build options are in the README's [Building](README.md#building) section: CMake
 3.20+, a C11 and a C++11 compiler, raylib's X11 packages and `libdbus-1-dev`. raylib, HarfBuzz and the test fonts are
-fetched at configure time and pinned by SHA-256. No Rust toolchain is pinned; CI uses stable.
+fetched at configure time and pinned by SHA-256. There is no `rust-toolchain` file; CI uses stable Rust.
 
 On Linux, the commands CI runs (Ninja, warnings as errors):
 
@@ -39,9 +39,9 @@ cargo fmt --check
 ```
 
 These were run at e928e63 on Ubuntu 24.04 with GCC 13.3, CMake 3.28, clang-tidy 18, cppcheck 2.13, MinGW-w64 GCC 13
-and Rust 1.100.1. All pass except `cargo fmt --check`, which currently fails at e928e63 on one hunk in `Tray::poll`
-(`bindings/rust/vcts-rayui/src/lib.rs`), so the `rust` job is red on `master`; pull request #2 applies the formatting.
-The MSVC build (the `windows` job below) was not run here.
+and Rust 1.100.1, and all pass except `cargo fmt --check`, which failed there on one hunk in `Tray::poll`. Pull
+request #2 applied that formatting, and `cargo fmt --check` passes at 9a29015. The MSVC build (the `windows` job below)
+was not run here.
 
 ## Checks that must pass
 
