@@ -5,6 +5,9 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # A release has to be a week old before it is proposed: time for a compromised one to be noticed
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ['*']
